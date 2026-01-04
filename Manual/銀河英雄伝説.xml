@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Series>銀河英雄伝説</Series>
+  <Summary>遠く、遠く、遥かなる未来――“常勝の天才”と“不敗の魔術師”と称される二人の英雄、ラインハルト・フォン・ミューゼルとヤン・ウェンリーがこの世に生を受ける。時代の波濤に煌めく二つの灯火が銀河を翔け、人類の命運を動かす――。悠久の戦乱に終止符を打つべく現れた、二つの巨星の運命を描くSF英雄譚!!</Summary>
+  <Writer>藤崎竜, 田中芳樹</Writer>
+  <Genre>Action, Drama, Sci-Fi</Genre>
+  <ty:PublishingStatusTachiyomi xmlns:ty="http://www.w3.org/2001/XMLSchema">Ongoing</ty:PublishingStatusTachiyomi>
+</ComicInfo>

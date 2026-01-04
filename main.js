@@ -7,10 +7,13 @@ import update from './update.js'
 import scrapeFromManual from './lib/scrapeFromManual.js'
 import scrapeFromData from './lib/scrapeFromBangumi.js'
 import { updateBookMetadata } from './lib/updateBookMetadata.js'
+import normalizify from './lib/normalizify.js'
 
 
 const latestUpdatedAt = getLatestUpdatedAt()
-const latestScrapingAt = getLatestScrapingAt()
+const latestScrapingAt = process.argv.slice(2).includes('--force') ?
+  null :
+  getLatestScrapingAt()
 
 if (latestUpdatedAt === null) {
   await update()
@@ -29,13 +32,10 @@ if (tasks.length === 0) {
 const INFO_CACHE = {}
 for (const task of tasks) {
   const { id, seriesTitle, name } = task
-  /** 优先使用用户手动维护的数据 */
-  let info
+  let info = INFO_CACHE[seriesTitle]
   
-  if (INFO_CACHE.hasOwnProperty(seriesTitle)) {
-    info = INFO_CACHE[seriesTitle]
-    console.log(`缓存已命中: ${ seriesTitle }`)
-  } else {
+  if (info === undefined) {
+    /** 优先使用用户手动维护的数据 */
     info = await scrapeFromManual(seriesTitle)
   }
 
@@ -43,27 +43,28 @@ for (const task of tasks) {
     info = await scrapeFromData(seriesTitle)
   }
 
-  /** 都找不到时跳过当前条目 */
-  if (info === null) {
-    console.log(`找不到元数据: '${ seriesTitle }/${ name }'`)
-    continue
-  }
-
-  if (!INFO_CACHE.hasOwnProperty(seriesTitle)) {
+  if (INFO_CACHE[seriesTitle] === undefined && info !== null) {
     INFO_CACHE[seriesTitle] = info
   }
 
   const sequenceNumber = extractSequenceNumber(name)
 
-  if (info.hasOwnProperty(sequenceNumber)) {
-    const metaData = info[sequenceNumber]
-    const response = await updateBookMetadata(id, metaData)
-
-    if (response.success !== true) {
-      console.log(`更新元数据失败: '${ seriesTitle }/${ name }'`)
-      console.log(response)
-    }
-  } else {
+  let metaData = info === null ?
+    undefined :
+    info[sequenceNumber]
+  if (metaData === undefined) {
+    metaData = normalizify({
+      number: `${ sequenceNumber }`, numberLock: true,
+      numberSort: sequenceNumber, numberSortLock: true,
+    })
     console.log(`找不到元数据: '${ seriesTitle }/${ name }'`)
   }
+  const response = await updateBookMetadata(id, metaData)
+
+  if (response.success !== true) {
+    console.log(`更新元数据失败: '${ seriesTitle }/${ name }'`)
+    console.log(response)
+  }
 }
+
+setLatestScrapingAt(new Date().toISOString())
