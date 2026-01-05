@@ -26,7 +26,7 @@ const tasks = await getAllBooksSince(sinceDate)
 
 if (tasks.length === 0) {
   console.log('没有需要处理的任务 ...')
-  process.exit(1)
+  process.exit(0)
 }
 
 const INFO_CACHE = {}
