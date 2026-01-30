@@ -9,13 +9,13 @@ import scrapeFromData from './lib/scrapeFromBangumi.js'
 import { updateBookMetadata } from './lib/updateBookMetadata.js'
 import normalizify from './lib/normalizify.js'
 
-
+const shouldSync = process.argv.slice(2).includes('--sync')
 const latestUpdatedAt = getLatestUpdatedAt()
 const latestScrapingAt = process.argv.slice(2).includes('--force') ?
   null :
   getLatestScrapingAt()
 
-if (latestUpdatedAt === null) {
+if (shouldSync || latestUpdatedAt === null) {
   await update()
 }
 
@@ -25,7 +25,7 @@ const sinceDate = latestScrapingAt === null ?
 const tasks = await getAllBooksSince(sinceDate)
 
 if (tasks.length === 0) {
-  console.log('没有需要处理的任务 ...')
+  console.log('没有需要处理的任务')
   process.exit(0)
 }
 
