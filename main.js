@@ -9,14 +9,23 @@ import scrapeFromData from './lib/scrapeFromBangumi.js'
 import { updateBookMetadata } from './lib/updateBookMetadata.js'
 import normalizify from './lib/normalizify.js'
 
+let status
 const shouldSync = process.argv.slice(2).includes('--sync')
 const latestUpdatedAt = getLatestUpdatedAt()
-const latestScrapingAt = process.argv.slice(2).includes('--force') ?
+let latestScrapingAt = process.argv.slice(2).includes('--force') ?
   null :
   getLatestScrapingAt()
 
 if (shouldSync || latestUpdatedAt === null) {
-  await update()
+  status = await update()
+}
+
+switch (status) {
+  case 1: /** DUMP 文件更新后从头刮削一遍 */
+    latestScrapingAt = null
+    break
+  case null: /** update 函数出错时手动退出 */
+    process.exit(1)
 }
 
 const sinceDate = latestScrapingAt === null ?
