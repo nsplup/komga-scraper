@@ -9,6 +9,7 @@ import scrapeFromData from './lib/scrapeFromBangumi.js'
 import { updateBookMetadata } from './lib/updateBookMetadata.js'
 import normalizify from './lib/normalizify.js'
 
+const time = Date.now()
 let status
 const shouldSync = process.argv.slice(2).includes('--sync')
 const latestUpdatedAt = getLatestUpdatedAt()
@@ -77,3 +78,5 @@ for (const task of tasks) {
 }
 
 setLatestScrapingAt(new Date().toISOString())
+
+console.log(`耗时: ${ Math.floor((Date.now() - time) / 1000) } 秒`)
