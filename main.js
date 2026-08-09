@@ -8,6 +8,7 @@ import scrapeFromManual from './lib/scrapeFromManual.js'
 import scrapeFromData from './lib/scrapeFromBangumi.js'
 import { updateBookMetadata } from './lib/updateBookMetadata.js'
 import normalizify from './lib/normalizify.js'
+import { scanLibrary } from './lib/scanLibrary.js'
 
 const time = Date.now()
 let status
@@ -32,6 +33,9 @@ switch (status) {
 const sinceDate = latestScrapingAt === null ?
   EARLIEST_DATE :
   latestScrapingAt
+
+await scanLibrary({})
+
 const tasks = await getAllBooksSince(sinceDate)
 
 if (tasks.length === 0) {
