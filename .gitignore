@@ -140,5 +140,3 @@ vite.config.ts.timestamp-*
 
 /Data/
 /config.json
-/.LATEST_UPDATED_AT
-/.LATEST_SCRAPING_AT

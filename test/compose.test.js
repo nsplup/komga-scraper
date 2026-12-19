@@ -1,0 +1,131 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import config from '../src/config/index.js'
+import { composeSeries, pickVolumeFields } from '../src/providers/index.js'
+
+const ctx = { request: config.request }
+
+function seriesResult (series, volumes, extra = {}) {
+  return { series: series ?? null, volumes: volumes ?? new Map(), ...extra }
+}
+
+function captureWarn () {
+  const original = console.warn
+  const messages = []
+  console.warn = (...args) => messages.push(args.join(' '))
+  return function restore () {
+    console.warn = original
+    return messages
+  }
+}
+
+test('回退链：统计所有声明字段，逐字段向首个实际提供者索要', async () => {
+  const restore = captureWarn()
+  try {
+    config.providers = {
+      a: ['title', 'summary'],
+      b: ['summary', 'tags'],
+    }
+    const registry = {
+      a: { search: async () => seriesResult(null, new Map([['1', { title: 'T1' }]])) },
+      b: { search: async () => seriesResult({ summary: 'S', tags: ['x'] }) },
+    }
+
+    const composed = await composeSeries('X', ctx, registry)
+    assert.notEqual(composed, null)
+    assert.deepEqual(composed.neededFields.sort(), ['summary', 'tags', 'title'])
+
+    // 卷 1：title 来自 a（首个提供者），summary/tags 来自 b（a 未提供）
+    const vol1 = pickVolumeFields(composed, '1')
+    assert.equal(vol1.fields.title, 'T1')
+    assert.equal(vol1.fields.summary, 'S')
+    assert.deepEqual(vol1.fields.tags, ['x'])
+    assert.deepEqual(vol1.missingFields, [])
+
+    // 卷 2：a 无卷 2 条目 → title 缺失并告警；summary/tags 由 b 系列级提供
+    const vol2 = pickVolumeFields(composed, '2')
+    assert.equal(vol2.fields.title, undefined)
+    assert.equal(vol2.fields.summary, 'S')
+    assert.deepEqual(vol2.fields.tags, ['x'])
+    assert.deepEqual(vol2.missingFields, ['title'])
+
+    const messages = restore()
+    assert.ok(messages.some(m => m.includes("'title'") && m.includes('卷 2')), '应输出 title 缺失警告')
+    assert.ok(!messages.some(m => m.includes("'summary'") && m.includes('卷 2')), 'summary 不应告警')
+  } finally {
+    restore()
+  }
+})
+
+test('回退链：在提供字段的来源处停下，不再向下游索要', async () => {
+  const restore = captureWarn()
+  try {
+    config.providers = {
+      a: ['title'],
+      b: ['title'],
+    }
+    let bCalled = false
+    const registry = {
+      a: { search: async () => seriesResult(null, new Map([['1', { title: 'from-a' }]])) },
+      b: { search: async () => { bCalled = true; return seriesResult({ title: 'from-b' }) } },
+    }
+
+    const composed = await composeSeries('X', ctx, registry)
+    // a 已实际提供 title → b 不再被查询
+    assert.equal(bCalled, false)
+    assert.equal(pickVolumeFields(composed, '1').fields.title, 'from-a')
+  } finally {
+    restore()
+  }
+})
+
+test('回退链：某来源查询异常时向下一个声明该字段的来源索要', async () => {
+  const restore = captureWarn()
+  try {
+    config.providers = {
+      a: ['summary'],
+      b: ['summary'],
+    }
+    const registry = {
+      a: { search: async () => { throw new Error('boom') } },
+      b: { search: async () => seriesResult({ summary: 'fallback' }) },
+    }
+
+    const composed = await composeSeries('X', ctx, registry)
+    assert.equal(pickVolumeFields(composed, '1').fields.summary, 'fallback')
+  } finally {
+    restore()
+  }
+})
+
+test('回退链：字段走完仍为空时告警，且同一卷同一字段仅告警一次', async () => {
+  const restore = captureWarn()
+  try {
+    config.providers = {
+      a: ['tags'],
+    }
+    const registry = {
+      a: { search: async () => seriesResult(null, new Map([['1', { tags: [] }]])) },
+    }
+
+    const composed = await composeSeries('X', ctx, registry)
+    pickVolumeFields(composed, '1')
+    pickVolumeFields(composed, '1') // 第二次命中缓存，不应重复告警
+    const messages = restore()
+    const warnings = messages.filter(m => m.includes("'tags'"))
+    assert.equal(warnings.length, 1)
+  } finally {
+    restore()
+  }
+})
+
+test('回退链：所有来源未命中时返回 null', async () => {
+  config.providers = { a: ['title'] }
+  const registry = {
+    a: { search: async () => null },
+  }
+  const composed = await composeSeries('X', ctx, registry)
+  assert.equal(composed, null)
+  assert.equal(pickVolumeFields(composed, '1'), null)
+})

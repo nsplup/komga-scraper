@@ -1,0 +1,24 @@
+{
+  "baseURL": "http://127.0.0.1:25600",
+  "apiKey": "你的 Komga API Key",
+  "proxy": "",
+  "logLevel": "info",
+  "request": {
+    "timeout": 20000,
+    "retries": 2
+  },
+  "dump": {
+    "updateIntervalDays": 7,
+    "dataDir": "Data"
+  },
+  "bookNameTemplates": [
+    "Vol.%{number}",
+    "%{number} %{subtitle}"
+  ],
+  "providers": {
+    "manual": ["title", "summary", "authors", "releaseDate", "isbn", "tags"],
+    "madb": ["title", "number", "authors", "releaseDate", "isbn"],
+    "bangumi": ["summary"],
+    "mangabaka": ["tags", "status"]
+  }
+}
