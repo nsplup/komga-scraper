@@ -163,7 +163,7 @@ export async function composeSeries (keyword, ctx, registry = REGISTRY) {
         const warnKey = `${volKey}\u0000${field}`
         if (!warned.has(warnKey)) {
           warned.add(warnKey)
-          log.warn(`字段 '${field}' 在回退链中无人提供: '${keyword}' (卷 ${volKey})`)
+          log.info(`字段 '${field}' 在回退链中无人提供: '${keyword}' (卷 ${volKey})`)
         }
       }
     }

@@ -26,33 +26,33 @@ const log = createLogger('HTTP')
 // ---------- 调试插桩配置 ----------
 const DEBUG_STATUS = new Set(
   (process.env.HTTP_DEBUG_STATUS ?? '')
-  .split(',')
-  .map(s => s.trim().toLowerCase())
-  .filter(Boolean)
+    .split(',')
+    .map(s => s.trim().toLowerCase())
+    .filter(Boolean)
 )
 const DEBUG_BODY_MAX_CHARS = Number(process.env.HTTP_DEBUG_MAX_CHARS ?? 4096)
 
-function matchDebugStatus (status) {
+function matchDebugStatus(status) {
   if (DEBUG_STATUS.size === 0) return false
-    if (DEBUG_STATUS.has('*')) return true
-      const s = String(status)
-      if (DEBUG_STATUS.has(s)) return true
-        if (DEBUG_STATUS.has(`${s[0]}xx`)) return true // 如 4xx / 5xx
-          return false
+  if (DEBUG_STATUS.has('*')) return true
+  const s = String(status)
+  if (DEBUG_STATUS.has(s)) return true
+  if (DEBUG_STATUS.has(`${s[0]}xx`)) return true // 如 4xx / 5xx
+  return false
 }
 
 /** 打印指定状态的响应报文（副本），不消费原响应体 */
-async function debugLogResponseBody (url, response) {
+async function debugLogResponseBody(url, response) {
   if (!matchDebugStatus(response.status)) return
-    try {
-      const text = await response.clone().text()
-      const body = text.length > DEBUG_BODY_MAX_CHARS
+  try {
+    const text = await response.clone().text()
+    const body = text.length > DEBUG_BODY_MAX_CHARS
       ? `${text.slice(0, DEBUG_BODY_MAX_CHARS)}…（已截断，共 ${text.length} 字符）`
       : text
-      log.warn(`HTTP ${response.status} 响应报文（调试）: ${url}\n${body}`)
-    } catch (error) {
-      log.warn(`读取 HTTP ${response.status} 响应报文失败（调试）: ${url}: ${error.message}`)
-    }
+    log.warn(`HTTP ${response.status} 响应报文（调试）: ${url}\n${body}`)
+  } catch (error) {
+    log.warn(`读取 HTTP ${response.status} 响应报文失败（调试）: ${url}: ${error.message}`)
+  }
 }
 
 // ---------- 代理设置 ----------
@@ -65,7 +65,7 @@ const proxySettings = { configured: '' }
  * - 显式配置 config.proxy：所有请求经该代理
  * - 未配置：EnvHttpProxyAgent 按环境变量决定（NO_PROXY 同样生效）
  */
-export function setupProxy (proxyURL) {
+export function setupProxy(proxyURL) {
   if (typeof proxyURL === 'string') {
     proxySettings.configured = proxyURL.trim()
   }
@@ -78,20 +78,20 @@ export function setupProxy (proxyURL) {
   }
 }
 
-function sleep (ms) {
+function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
 /** 大文件下载专用调度器：仅限时响应头，下载体不限时 */
 let headersTimeoutAgent = null
-function getHeadersTimeoutAgent (timeout) {
+function getHeadersTimeoutAgent(timeout) {
   if (headersTimeoutAgent === null) {
     headersTimeoutAgent = new Agent({ headersTimeout: timeout, bodyTimeout: 0 })
   }
   return headersTimeoutAgent
 }
 
-function isRetryable (statusCode) {
+function isRetryable(statusCode) {
   return statusCode === 429 || (statusCode >= 500 && statusCode <= 599)
 }
 
@@ -102,7 +102,7 @@ function isRetryable (statusCode) {
  * @param {object} [policy] { timeout, retries, bodyUnlimited }
  * @returns {Promise<Response>}
  */
-async function requestRaw (url, options = {}, policy = {}) {
+async function requestRaw(url, options = {}, policy = {}) {
   const timeout = policy.timeout ?? 20000
   const retries = policy.retries ?? 2
   // 大文件下载：bodyTimeout 关闭（仅限时响应头），且不使用整体超时信号
@@ -111,28 +111,28 @@ async function requestRaw (url, options = {}, policy = {}) {
   let lastError = null
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (attempt > 0) await sleep(1000 * attempt)
-      try {
-        const response = await fetch(url, {
-          method: options.method ?? 'GET',
-          headers: { 'User-Agent': 'komga-scraper/3.1', ...options.headers },
-          body: options.body,
-          redirect: 'follow',
-          dispatcher: bodyUnlimited ? getHeadersTimeoutAgent(timeout) : undefined,
-                                     signal: bodyUnlimited ? undefined : AbortSignal.timeout(timeout),
-        })
-        if (isRetryable(response.status)) {
-          // 重试前先打一份响应体副本（调试用，默认关闭）
-          await debugLogResponseBody(url, response)
-          await response.body?.cancel()
-          lastError = new Error(`HTTP ${response.status}`)
-          continue
-        }
-        // 非重试状态（含 400）：返回前打一份响应体副本
+    try {
+      const response = await fetch(url, {
+        method: options.method ?? 'GET',
+        headers: { 'User-Agent': 'komga-scraper/3.1', ...options.headers },
+        body: options.body,
+        redirect: 'follow',
+        dispatcher: bodyUnlimited ? getHeadersTimeoutAgent(timeout) : undefined,
+        signal: bodyUnlimited ? undefined : AbortSignal.timeout(timeout),
+      })
+      if (isRetryable(response.status)) {
+        // 重试前先打一份响应体副本（调试用，默认关闭）
         await debugLogResponseBody(url, response)
-        return response
-      } catch (error) {
-        lastError = error
+        await response.body?.cancel()
+        lastError = new Error(`HTTP ${response.status}`)
+        continue
       }
+      // 非重试状态（含 400）：返回前打一份响应体副本
+      await debugLogResponseBody(url, response)
+      return response
+    } catch (error) {
+      lastError = error
+    }
   }
   throw lastError ?? new Error(`请求失败: ${url}`)
 }
@@ -144,7 +144,7 @@ async function requestRaw (url, options = {}, policy = {}) {
  * @param {object} [policy] { timeout, retries }
  * @returns {Promise<any>} 解析后的 JSON；响应体为空时返回 null
  */
-export async function requestJSON (url, options = {}, policy = {}) {
+export async function requestJSON(url, options = {}, policy = {}) {
   const headers = { Accept: 'application/json', ...options.headers }
   const response = await requestRaw(url, { ...options, headers }, policy)
   if (!response.ok) {
@@ -163,7 +163,7 @@ export async function requestJSON (url, options = {}, policy = {}) {
  * @param {object} [policy] { timeout, retries, expectedSha256, onProgress(bytes, total) }
  * @returns {Promise<{bytes: number, sha256: string}>}
  */
-export async function downloadToFile (url, filePath, policy = {}) {
+export async function downloadToFile(url, filePath, policy = {}) {
   const timeout = policy.timeout ?? 60000
   const retries = policy.retries ?? 2
 
@@ -178,7 +178,7 @@ export async function downloadToFile (url, filePath, policy = {}) {
   let received = 0
   let lastReport = 0
 
-  async function* hashAndCount (source) {
+  async function* hashAndCount(source) {
     for await (const chunk of source) {
       received += chunk.length
       hash.update(chunk)
