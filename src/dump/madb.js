@@ -365,6 +365,8 @@ export async function update () {
   log.info('MADB dump 转换完成')
 
   setDumpInfo('madb', source)
+  // 先关闭旧连接再置空（避免文件句柄泄漏，Windows 上会阻塞替换）
+  try { dbConnection?.close() } catch {}
   dbConnection = null
   return { updated: true, source }
 }

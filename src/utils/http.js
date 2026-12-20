@@ -1,8 +1,8 @@
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, createReadStream, existsSync, renameSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 
-import { fetch, ProxyAgent, EnvHttpProxyAgent, Agent, setGlobalDispatcher } from 'undici'
+import { fetch, ProxyAgent, EnvHttpProxyAgent, setGlobalDispatcher } from 'undici'
 
 import { createLogger } from './logger.js'
 
@@ -13,6 +13,8 @@ const log = createLogger('HTTP')
  * - 超时 / 网络错误 / 429 / 5xx 自动重试（指数退避），自动跟随重定向
  * - 代理支持：config.proxy 优先（ProxyAgent），否则使用环境变量
  *   HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY（EnvHttpProxyAgent）
+ * - 大文件下载：继承代理配置；传输停滞按"不活跃超时"报错；
+ *   下载到 .part 临时文件，失败后按 Range 断点续传，校验通过后原子改名
  *
  * 调试插桩：
  * - 环境变量 HTTP_DEBUG_STATUS 打开指定状态码的响应报文日志，默认关闭。
@@ -21,6 +23,7 @@ const log = createLogger('HTTP')
  *       HTTP_DEBUG_STATUS=400,5xx
  *       HTTP_DEBUG_STATUS=*      （所有响应）
  * - 用 response.clone() 读取副本，不消费原响应体，不影响正常调用方。
+ * - 环境变量 HTTP_DOWNLOAD_BODY_TIMEOUT 可调整下载不活跃超时（毫秒），默认 60000。
  */
 
 // ---------- 调试插桩配置 ----------
@@ -82,13 +85,32 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/** 大文件下载专用调度器：仅限时响应头，下载体不限时 */
-let headersTimeoutAgent = null
-function getHeadersTimeoutAgent(timeout) {
-  if (headersTimeoutAgent === null) {
-    headersTimeoutAgent = new Agent({ headersTimeout: timeout, bodyTimeout: 0 })
+// ---------- 大文件下载调度器 ----------
+
+/**
+ * 下载不活跃超时：连续这么久没有收到任何数据即报错（交给重试处理），
+ * 而不是无限等待。正常传输只要持续有数据就不会被打断。
+ */
+const DOWNLOAD_BODY_TIMEOUT = Number(process.env.HTTP_DOWNLOAD_BODY_TIMEOUT ?? 60000)
+
+/**
+ * 大文件下载专用调度器：
+ * - 必须继承代理配置（显式 dispatcher 会覆盖全局调度器，不能再用裸 Agent 直连）
+ * - headersTimeout 限时响应头；bodyTimeout 为有限的不活跃超时
+ * - 按「代理配置 + timeout」缓存，避免单例固化首次 timeout
+ */
+const downloadAgents = new Map()
+function getDownloadAgent(timeout) {
+  const key = `${proxySettings.configured}|${timeout}`
+  let agent = downloadAgents.get(key)
+  if (agent === undefined) {
+    const opts = { headersTimeout: timeout, bodyTimeout: DOWNLOAD_BODY_TIMEOUT }
+    agent = proxySettings.configured !== ''
+      ? new ProxyAgent({ uri: proxySettings.configured, ...opts })
+      : new EnvHttpProxyAgent(opts)
+    downloadAgents.set(key, agent)
   }
-  return headersTimeoutAgent
+  return agent
 }
 
 function isRetryable(statusCode) {
@@ -105,7 +127,7 @@ function isRetryable(statusCode) {
 async function requestRaw(url, options = {}, policy = {}) {
   const timeout = policy.timeout ?? 20000
   const retries = policy.retries ?? 2
-  // 大文件下载：bodyTimeout 关闭（仅限时响应头），且不使用整体超时信号
+  // 大文件下载：bodyTimeout 为不活跃超时（仅限时响应头 + 传输停滞），不使用整体超时信号
   const bodyUnlimited = policy.bodyUnlimited === true
 
   let lastError = null
@@ -117,7 +139,7 @@ async function requestRaw(url, options = {}, policy = {}) {
         headers: { 'User-Agent': 'komga-scraper/3.1', ...options.headers },
         body: options.body,
         redirect: 'follow',
-        dispatcher: bodyUnlimited ? getHeadersTimeoutAgent(timeout) : undefined,
+        dispatcher: bodyUnlimited ? getDownloadAgent(timeout) : undefined,
         signal: bodyUnlimited ? undefined : AbortSignal.timeout(timeout),
       })
       if (isRetryable(response.status)) {
@@ -157,7 +179,37 @@ export async function requestJSON(url, options = {}, policy = {}) {
 }
 
 /**
- * 下载文件到本地（跟随重定向），边下载边计算 sha256，可校验摘要
+ * 校验本地文件的 sha256 是否与期望一致（不存在 / 无期望值 / 读取失败均返回 false）
+ * @param {string} filePath
+ * @param {string|null|undefined} expectedSha256 可带 "sha256:" 前缀
+ * @returns {Promise<boolean>}
+ */
+export async function verifyFileSha256(filePath, expectedSha256) {
+  try {
+    if (!expectedSha256 || !existsSync(filePath)) return false
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(filePath)) {
+      hash.update(chunk)
+    }
+    return hash.digest('hex') === String(expectedSha256).replace(/^sha256:/, '')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 下载文件到本地（跟随重定向），边下载边计算 sha256，可校验摘要。
+ *
+ * 可靠性设计：
+ * - 先写入 `${filePath}.part`，全部完成且摘要通过后才原子改名为 filePath，
+ *   目标路径上永远不会出现半截文件
+ * - 传输中途失败（连接重置 / 停滞超时等）按 retries 整体重试；
+ *   重试时以 .part 实际落盘字节为准，携带 Range 从断点续传；
+ *   服务端忽略 Range（返回 200）时自动从头重下
+ * - 提供 expectedSha256 时，上次运行残留的 .part 也可安全续传
+ *   （最终整体摘要校验兜底）；未提供时每次调用从头下载
+ * - 摘要不符视为失败：丢弃损坏数据后重试
+ *
  * @param {string} url
  * @param {string} filePath 目标文件路径
  * @param {object} [policy] { timeout, retries, expectedSha256, onProgress(bytes, total) }
@@ -166,39 +218,100 @@ export async function requestJSON(url, options = {}, policy = {}) {
 export async function downloadToFile(url, filePath, policy = {}) {
   const timeout = policy.timeout ?? 60000
   const retries = policy.retries ?? 2
+  const partPath = `${filePath}.part`
 
-  const response = await requestRaw(url, { method: 'GET' }, { timeout, retries, bodyUnlimited: true })
-  if (!response.ok) {
-    await response.body?.cancel()
-    throw new Error(`HTTP ${response.status}: ${url}`)
+  // 无摘要校验时无法确认残留 .part 的完整性与版本，直接清掉从头下载
+  if (!policy.expectedSha256) {
+    rmSync(partPath, { force: true })
   }
 
-  const total = Number(response.headers.get('content-length') ?? 0)
-  const hash = createHash('sha256')
-  let received = 0
-  let lastReport = 0
+  let lastError = null
 
-  async function* hashAndCount(source) {
-    for await (const chunk of source) {
-      received += chunk.length
-      hash.update(chunk)
-      if (policy.onProgress && total > 0 && received - lastReport > 8 * 1024 * 1024) {
-        lastReport = received
-        policy.onProgress(received, total)
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt > 0) await sleep(1000 * attempt)
+
+    // 以 .part 实际落盘字节为准重建续传状态
+    // （上一轮失败时网络已收字节可能包含未落盘的缓冲，不能直接用内存计数）
+    let received = 0
+    let hash = createHash('sha256')
+    if (existsSync(partPath)) {
+      for await (const chunk of createReadStream(partPath)) {
+        received += chunk.length
+        hash.update(chunk)
       }
-      yield chunk
+    }
+    let lastReport = received
+
+    try {
+      const headers = {}
+      if (received > 0) headers.Range = `bytes=${received}-`
+
+      const response = await requestRaw(url, { method: 'GET', headers }, { timeout, retries: 0, bodyUnlimited: true })
+
+      // Range 不被接受（残留异常等）：清掉残留，下一轮从头下载
+      if (response.status === 416 && received > 0) {
+        await response.body?.cancel()
+        rmSync(partPath, { force: true })
+        lastError = new Error(`HTTP 416（Range 不被接受）: ${url}`)
+        continue
+      }
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new Error(`HTTP ${response.status}: ${url}`)
+      }
+
+      let append = false
+      if (received > 0) {
+        const m = /^bytes (\d+)-/.exec(response.headers.get('content-range') ?? '')
+        if (response.status === 206 && m && Number(m[1]) === received) {
+          append = true
+        } else if (response.status === 206) {
+          // 206 但起点与本地不符：残留不可信，清掉后从头下载
+          await response.body?.cancel()
+          rmSync(partPath, { force: true })
+          lastError = new Error(`Content-Range 起点与本地不符: ${url}`)
+          continue
+        } else {
+          // 服务端忽略 Range（200 全量）：从头重下
+          received = 0
+          hash = createHash('sha256')
+          lastReport = 0
+        }
+      }
+
+      const total = Number(response.headers.get('content-length') ?? 0) + (append ? received : 0)
+
+      async function* hashAndCount(source) {
+        for await (const chunk of source) {
+          received += chunk.length
+          hash.update(chunk)
+          if (policy.onProgress && total > 0 && received - lastReport > 8 * 1024 * 1024) {
+            lastReport = received
+            policy.onProgress(received, total)
+          }
+          yield chunk
+        }
+      }
+
+      const writeStream = createWriteStream(partPath, { flags: append ? 'a' : 'w' })
+      await pipeline(hashAndCount(response.body), writeStream)
+
+      const sha256 = hash.digest('hex')
+      if (policy.expectedSha256 && sha256 !== String(policy.expectedSha256).replace(/^sha256:/, '')) {
+        // 摘要不符：损坏数据不可信，丢弃后重试（从头下载）
+        rmSync(partPath, { force: true })
+        lastError = new Error(`sha256 校验失败（期望 ${policy.expectedSha256}，实际 ${sha256}）`)
+        continue
+      }
+
+      renameSync(partPath, filePath)
+      return { bytes: received, sha256 }
+    } catch (error) {
+      // 保留 .part 与已落盘字节，下一轮尝试 Range 续传
+      lastError = error
     }
   }
 
-  const writeStream = createWriteStream(filePath)
-  await pipeline(hashAndCount(response.body), writeStream)
-
-  const sha256 = hash.digest('hex')
-  if (policy.expectedSha256) {
-    if (sha256 !== policy.expectedSha256.replace(/^sha256:/, '')) {
-      throw new Error(`sha256 校验失败（期望 ${policy.expectedSha256}，实际 ${sha256}）`)
-    }
-  }
-
-  return { bytes: received, sha256 }
+  rmSync(partPath, { force: true })
+  throw lastError ?? new Error(`下载失败: ${url}`)
 }

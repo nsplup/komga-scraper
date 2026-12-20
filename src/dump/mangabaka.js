@@ -1,11 +1,10 @@
 import { createWriteStream, renameSync, rmSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { DatabaseSync } from 'node:sqlite'
 import unzipper from 'unzipper'
 
 import config from '../config/index.js'
-import { requestJSON, downloadToFile } from '../utils/http.js'
+import { requestJSON, downloadToFile, verifyFileSha256 } from '../utils/http.js'
 import isNonEmptyString from '../utils/isNonEmptyString.js'
 import { createLogger } from '../utils/logger.js'
 import { normalizeStr } from '../utils/normalizeStr.js'
@@ -157,13 +156,17 @@ export async function update () {
   if (!isNonEmptyString(file.file)) throw new Error('manifest 文件名非法')
 
   const zipPath = dataPath(DUMP_DIR, file.file)
-  log.info(`正在下载 MangaBaka dump（${file.file}，约 ${Math.round((file.size ?? 0) / 1024 / 1024)}MB）...`)
-  await downloadToFile(DATABASE_BASE + file.file, zipPath, {
-    timeout: 120000,
-    retries: Math.max(policy.retries ?? 2, 4),
-    retries: policy.retries,
-    expectedSha256: file.sha256,
-  })
+  // 本地已存在且摘要一致的 zip 直接复用（上次运行下载完成后中断的场景）
+  if (await verifyFileSha256(zipPath, file.sha256)) {
+    log.info('本地 zip 摘要校验通过，跳过下载')
+  } else {
+    log.info(`正在下载 MangaBaka dump（${file.file}，约 ${Math.round((file.size ?? 0) / 1024 / 1024)}MB）...`)
+    await downloadToFile(DATABASE_BASE + file.file, zipPath, {
+      timeout: 120000,
+      retries: Math.max(policy.retries ?? 2, 4),
+      expectedSha256: file.sha256,
+    })
+  }
 
   // 解压 series.sqlite（落位为临时名再原子替换）
   const archive = await unzipper.Open.file(zipPath)
@@ -173,6 +176,8 @@ export async function update () {
   const finalPath = dataPath(DUMP_DIR, SQLITE_NAME)
   const tempPath = `${finalPath}.tmp`
   await pipeline(entry.stream(), createWriteStream(tempPath))
+  // 先关闭旧连接再置空（避免文件句柄泄漏，Windows 上会阻塞替换）
+  try { dbConnection?.close() } catch {}
   dbConnection = null
   dbColumns = null
   rmSync(finalPath, { force: true })

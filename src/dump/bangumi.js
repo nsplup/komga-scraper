@@ -1,14 +1,12 @@
 import { createReadStream, createWriteStream, renameSync, rmSync, existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
 import { createInterface } from 'node:readline'
-import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import unzipper from 'unzipper'
 import { parseToMap } from '@bgm38/wiki'
 import { DatabaseSync } from 'node:sqlite'
 
 import config from '../config/index.js'
-import { requestJSON, downloadToFile } from '../utils/http.js'
+import { requestJSON, downloadToFile, verifyFileSha256 } from '../utils/http.js'
 import { normalizeStr } from '../utils/normalizeStr.js'
 import isNonEmptyString from '../utils/isNonEmptyString.js'
 import { createLogger } from '../utils/logger.js'
@@ -216,23 +214,6 @@ export async function convertJsonlines (jsonlinesPath) {
   log.info(`Bangumi dump 转换完成，共 ${count} 条`)
 }
 
-/** 校验本地已存在的 zip 摘要，匹配返回 true，不匹配/不存在返回 null */
-async function verifyExistingZip (zipPath, expectedSha256) {
-  try {
-    if (!existsSync(zipPath)) return null
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(zipPath)) {
-      hash.update(chunk)
-    }
-    if (hash.digest('hex') !== expectedSha256.replace(/^sha256:/, '')) {
-      return null
-    }
-    return true
-  } catch {
-    return null
-  }
-}
-
 /**
  * 更新 dump（供 --update 与自动更新调用）
  * @returns {Promise<{updated: boolean, source: string}>}
@@ -251,14 +232,18 @@ export async function update () {
     return { updated: false, source: aux.updated_at }
   }
 
-  const workDir = dataPath(DUMP_DIR)
   const zipPath = dataPath(DUMP_DIR, `${DUMP_FILE}.zip`)
-  log.info(`正在下载 Bangumi dump（${aux.name}）...`)
-  await downloadToFile(aux.browser_download_url, zipPath, {
-    timeout: 120000,
-    retries: policy.retries,
-    expectedSha256: aux.digest,
-  })
+  // 本地已存在且摘要一致的 zip 直接复用（上次运行下载完成后中断的场景）
+  if (await verifyFileSha256(zipPath, aux.digest)) {
+    log.info('本地 zip 摘要校验通过，跳过下载')
+  } else {
+    log.info(`正在下载 Bangumi dump（${aux.name}）...`)
+    await downloadToFile(aux.browser_download_url, zipPath, {
+      timeout: 120000,
+      retries: policy.retries,
+      expectedSha256: aux.digest,
+    })
+  }
 
   // 解压 subject.jsonlines
   rmSync(dataPath(DUMP_DIR, DUMP_FILE), { force: true })
@@ -272,6 +257,8 @@ export async function update () {
   rmSync(dataPath(DUMP_DIR, DUMP_FILE), { force: true })
 
   setDumpInfo('bangumi', aux.updated_at)
-  dbConnection = null // 强制重开连接
+  // 先关闭旧连接再置空（避免文件句柄泄漏，Windows 上会阻塞替换）
+  try { dbConnection?.close() } catch {}
+  dbConnection = null
   return { updated: true, source: aux.updated_at }
 }
