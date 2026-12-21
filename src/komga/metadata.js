@@ -1,7 +1,9 @@
 import config from '../config/index.js'
 import { komgaHeaders, komgaURL } from './client.js'
 import { requestJSON } from '../utils/http.js'
+import { createLogger } from '../utils/logger.js'
 
+const log = createLogger('Metadata')
 const { request } = config
 
 /**
@@ -74,7 +76,8 @@ export async function updateBookMetadata (bookId, metadata) {
     )
     return { success: true }
   } catch (error) {
-    return { success: false, error: `${error.message} | 请求体: ${body}` }
+    log.debug(`更新书籍元数据失败: book=${bookId}: ${error.message}\n请求体: ${body}`)
+    return { success: false, error: error.message }
   }
 }
 

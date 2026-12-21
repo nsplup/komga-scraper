@@ -1,6 +1,7 @@
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 }
 
-let currentLevel = 'info'
+const envLevel = String(process.env.LOG_LEVEL ?? '').toLowerCase()
+let currentLevel = LEVELS[envLevel] !== undefined ? envLevel : 'info'
 
 /**
  * 设置日志级别（debug | info | warn | error）
@@ -12,8 +13,19 @@ export function setLogLevel (level) {
   }
 }
 
+/**
+ * 判断某级别当前是否启用（debug 模式下 isLevelEnabled('debug') === true）
+ * @param {string} level
+ * @returns {boolean}
+ */
+export function isLevelEnabled (level) {
+  const target = LEVELS[level]
+  if (target === undefined) return false
+  return target >= LEVELS[currentLevel]
+}
+
 function output (level, prefix, args) {
-  if (LEVELS[level] < LEVELS[currentLevel]) return
+  if (!isLevelEnabled(level)) return
   const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log
   fn(`[${ prefix }]`, ...args)
 }

@@ -344,7 +344,7 @@ export async function update (options = {}) {
         for await (const item of readJsonArrayElements(jsonPath)) {
           handleItem(target_.dataset.id, item)
           count += 1
-          if (count % 50000 === 0) log.info(`  已转换 ${count} 条 ...`)
+          if (count % 50000 === 0) log.debug(`  已转换 ${count} 条 ...`)
         }
         log.info(`  ${entry.path} 完成，共 ${count} 条`)
         rmSync(jsonPath, { force: true })
