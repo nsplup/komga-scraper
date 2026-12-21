@@ -9,6 +9,7 @@
   },
   "dump": {
     "updateIntervalDays": 7,
+    "autoRetryPartialAfterUpdate": true,
     "dataDir": "Data"
   },
   "bookNameTemplates": [
@@ -16,7 +17,7 @@
     "%{number} %{subtitle}"
   ],
   "providers": {
-    "manual": ["title", "summary", "authors", "releaseDate", "isbn", "tags"],
+    "manual": ["title", "summary", "authors", "releaseDate", "isbn", "tags", "status"],
     "madb": ["title", "number", "authors", "releaseDate", "isbn"],
     "bangumi": ["summary"],
     "mangabaka": ["tags", "status"]

@@ -70,18 +70,22 @@ export function isDumpStale (name, intervalDays) {
  * 运行指定来源（或全部声明来源）的更新
  * @param {string[]} names 来源名列表
  * @param {Array<{name: string, update: Function}>} updatableSources
+ * @param {object} [options] { force } force=true 时忽略版本比对，从头下载到转换
+ * @returns {Promise<Array<{name: string, updated: boolean, source: string}>>}
  */
-export async function runUpdates (names, updatableSources) {
+export async function runUpdates (names, updatableSources, options = {}) {
+  const results = []
   for (const name of names) {
     const source = updatableSources.find(s => s.name === name)
     if (!source) {
       log.warn(`来源 '${name}' 不支持 dump 更新`)
       continue
     }
-    log.info(`正在更新来源 '${name}' ...`)
+    log.info(`正在更新来源 '${name}'${options.force ? '（强制，从头下载）' : ''} ...`)
     const started = Date.now()
     try {
-      const result = await source.update()
+      const result = await source.update({ force: options.force === true })
+      results.push({ name, updated: result.updated, source: result.source })
       if (result.updated) {
         log.info(`来源 '${name}' 已更新至 ${result.source}（耗时 ${Math.floor((Date.now() - started) / 1000)} 秒）`)
       } else {
@@ -92,4 +96,5 @@ export async function runUpdates (names, updatableSources) {
       throw error
     }
   }
+  return results
 }

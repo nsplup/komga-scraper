@@ -16,16 +16,17 @@ import {
   setStatus,
   listByStatus,
   getRetryTasks,
-  getResetQueue,
-  enqueueReset,
-  removeReset,
-  deleteBook,
-  clearBooks,
   getLastScrapingAt,
   setLastScrapingAt,
 } from './src/state/scrapeState.js'
+import { acquireInstanceLock } from './src/utils/instanceLock.js'
 
 const log = createLogger('Main')
+
+// 全局独占锁：已有实例运行时拒绝启动（崩溃残留锁按 PID 存活检测自动接管）
+if (acquireInstanceLock() !== true) {
+  process.exit(1)
+}
 
 const args = process.argv.slice(2)
 const startedAt = Date.now()
@@ -48,6 +49,7 @@ const flagPartial = args.includes('--partial')
 const flagForce = args.includes('--force')
 const forceSeries = flagForce ? (readFlagValues('--force') ?? []) : null
 const flagReset = args.includes('--reset') ? (readFlagValues('--reset') ?? []) : null
+const flagForceUpdate = args.includes('--force-update') ? (readFlagValues('--force-update') ?? []) : null
 
 // --reset 与 --force 同时指定时：--reset 优先执行并 exit，--force 会被忽略，提前告知用户
 if (flagReset !== null && flagForce) {
@@ -68,6 +70,25 @@ if (flagUpdate !== null) {
     } catch (error) {
       hasFailure = true
       log.error(`来源 '${name}' 更新失败: ${error.message}`)
+    }
+  }
+  process.exit(hasFailure ? 1 : 0)
+}
+
+// ---------- --force-update：强制更新 dump（忽略版本比对，从头下载到转换） ----------
+if (flagForceUpdate !== null) {
+  const updatable = resolveUpdatable()
+  const names = flagForceUpdate.length > 0
+  ? flagForceUpdate
+  : updatable.map(source => source.name)
+
+  let hasFailure = false
+  for (const name of names) {
+    try {
+      await runUpdates([name], updatable, { force: true })
+    } catch (error) {
+      hasFailure = true
+      log.error(`来源 '${name}' 强制更新失败: ${error.message}`)
     }
   }
   process.exit(hasFailure ? 1 : 0)
@@ -104,19 +125,20 @@ if (flagReset !== null) {
       await resetSeriesMetadata(book.seriesId)
     }
 
-    // 队列数据同步：删除状态行；指定系列时登记重置队列（下次刮削自动重刮）
-    if (flagReset.length > 0) {
-      deleteBook(book.id)
-      enqueueReset(book.id, book.seriesTitle, book.name)
-    }
+    // 队列数据同步：回到 PENDING 队列（携带 seriesId，下次刮削自动重刮）
+    ensureBook(book.id, book.seriesId ?? null, book.seriesTitle, book.name)
+    setStatus(book.id, STATUS.PENDING, { missingFields: null, error: null })
     resetOk += 1
   }
 
   if (flagReset.length === 0) {
-    // 全量重置：清空全部队列数据并把增量时间归零，下次刮削自动全量重刮
-    clearBooks()
+    // 全量重置：全部书籍回到 PENDING 并把增量时间归零，下次刮削自动全量重刮
+    for (const book of targets) {
+      ensureBook(book.id, book.seriesId ?? null, book.seriesTitle, book.name)
+      setStatus(book.id, STATUS.PENDING, { missingFields: null, error: null })
+    }
     setLastScrapingAt(new Date(0).toISOString())
-    log.info('已清空刮削队列并将增量时间归零')
+    log.info('全部书籍已回到 PENDING 队列，增量时间归零')
   }
 
   log.info(`重置完成：成功 ${resetOk}，失败 ${resetFailed}`)
@@ -150,13 +172,15 @@ if (flagList !== null) {
 
 // ---------- dump 自动更新检查 ----------
 const updatable = resolveUpdatable()
+let dumpsUpdated = false
 if (config.dump.updateIntervalDays > 0) {
   const stale = updatable
   .filter(source => isDumpStale(source.name, config.dump.updateIntervalDays))
   .map(source => source.name)
   if (stale.length > 0) {
     log.info(`以下 dump 已过期，自动更新: ${stale.join(', ')}`)
-    await runUpdates(stale, updatable)
+    const results = await runUpdates(stale, updatable)
+    dumpsUpdated = results.some(r => r.updated)
   } else {
     log.debug('dump 均未过期，跳过自动更新')
   }
@@ -190,18 +214,21 @@ if (flagForce && forceSeries.length === 0) {
   const incremental = await getAllBooksSince(sinceDate)
   tasks.push(...incremental)
 
+  // PENDING 队列自动处理（新发现书籍 / --reset 重置后的书籍）
+  const pending = getRetryTasks([STATUS.PENDING])
+  if (pending.length > 0) {
+    log.info(`PENDING 队列待处理: ${pending.length} 本`)
+    tasks.push(...pending)
+  }
+
   // FAILED 队列自动重试
   tasks.push(...getRetryTasks([STATUS.FAILED]))
 
-  // 重置队列自动重刮（--reset 指定系列的重置书籍）
-  const resetQueue = getResetQueue()
-  if (resetQueue.length > 0) {
-    log.info(`重置队列待重刮: ${resetQueue.length} 本`)
-    tasks.push(...resetQueue)
-  }
-
-  // PARTIAL 队列仅在 --partial 时处理
-  if (flagPartial) {
+  // PARTIAL 队列：--partial 时；或 dump 自动更新后按配置自动重试
+  if (flagPartial || (config.dump.autoRetryPartialAfterUpdate === true && dumpsUpdated)) {
+    if (!flagPartial && dumpsUpdated) {
+      log.info('dump 已自动更新，自动重试 PARTIAL 队列')
+    }
     tasks.push(...getRetryTasks([STATUS.PARTIAL]))
   }
 }
@@ -274,8 +301,7 @@ async function writeSeriesStatus (task, seriesTitle) {
 for (const task of tasks) {
   const { id, seriesTitle, name } = task
 
-  ensureBook(id, seriesTitle, name)
-  setStatus(id, STATUS.RUNNING)
+  ensureBook(id, task.seriesId, seriesTitle, name)
 
   try {
     // 1. 从章节名/文件名中解析卷号（用户模板优先，启发式兜底）
@@ -316,8 +342,6 @@ for (const task of tasks) {
       log.debug(`已完成: '${seriesTitle}/${name}' (number=${metaData.number})`)
       await writeSeriesStatus(task, seriesTitle)
     }
-
-    removeReset(id)
   } catch (error) {
     setStatus(id, STATUS.FAILED, { error: error.message })
     failed += 1

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import unzipper from 'unzipper'
 
 import config from '../config/index.js'
-import { requestJSON, downloadToFile } from '../utils/http.js'
+import { requestJSON, downloadToFile, DEFAULT_USER_AGENT } from '../utils/http.js'
 import { normalizeStr } from '../utils/normalizeStr.js'
 import isNonEmptyString from '../utils/isNonEmptyString.js'
 import { createLogger } from '../utils/logger.js'
@@ -12,7 +12,7 @@ import { readJsonArrayElements } from '../utils/jsonStream.js'
 import { parseSeriesTitle, toValidVolume } from '../parser/volumeParser.js'
 import { openDatabase, dataPath, extractNameCandidates, matchEntities, greedyLikePattern } from './store.js'
 import { getDumpInfo, setDumpInfo } from './registry.js'
-import { AUTHOR_ROLES, parseAuthor, dedupeAuthors } from '../metadata/authors.js'
+import { parseAuthor, dedupeAuthors } from '../metadata/authors.js'
 
 const log = createLogger('MADB')
 
@@ -278,7 +278,7 @@ export async function search (keyword) {
 /**
  * 更新 dump（供 --update 与自动更新调用）
  */
-export async function update () {
+export async function update (options = {}) {
   const { request } = config
   const policy = { timeout: request.timeout, retries: request.retries }
 
@@ -288,7 +288,7 @@ export async function update () {
 
   try {
     const release = await requestJSON(RELEASES_API, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'komga-scraper/3.0' },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': DEFAULT_USER_AGENT },
     }, policy)
     if (release && isNonEmptyString(release.tag_name) && Array.isArray(release.assets)) {
       for (const dataset of DATASETS) {
@@ -313,7 +313,7 @@ export async function update () {
     source = 'main'
   }
 
-  const info = getDumpInfo('madb')
+  const info = options.force === true ? null : getDumpInfo('madb')
   if (info && info.source === source) {
     return { updated: false, source }
   }

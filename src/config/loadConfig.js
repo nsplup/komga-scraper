@@ -34,6 +34,8 @@ const configSchema = z.object({
   dump: z.object({
     /** 自动更新间隔（天）；0 表示关闭自动更新，--update 仍可手动触发 */
     updateIntervalDays: z.number().int().min(0).max(365).default(7),
+    /** dump 自动更新后自动重试 PARTIAL 队列 */
+    autoRetryPartialAfterUpdate: z.boolean().default(true),
     /** dump 与状态数据的存放目录（相对项目根） */
     dataDir: z.string().default('Data'),
   }).default({}),
@@ -55,7 +57,7 @@ const configSchema = z.object({
  * MADB → 标题/卷号/著者/出版日/ISBN；BANGUMI → 简介；MangaBaka → TAGS
  */
 export const DEFAULT_PROVIDERS = {
-  manual: ['title', 'summary', 'authors', 'releaseDate', 'isbn', 'tags'],
+  manual: ['title', 'summary', 'authors', 'releaseDate', 'isbn', 'tags', 'status'],
   madb: ['title', 'number', 'authors', 'releaseDate', 'isbn'],
   bangumi: ['summary'],
   mangabaka: ['tags', 'status'],

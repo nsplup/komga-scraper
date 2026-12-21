@@ -10,20 +10,19 @@ const log = createLogger('State')
  * 刮削状态库（Data/state.db）
  *
  * 状态：
- * - PENDING   待处理（新发现书籍的初始状态）
- * - RUNNING   刮削中
+ * - PENDING   待处理（新发现书籍入队 / --reset 重置后回到此状态）
  * - COMPLETED 完成（所有声明字段均获取成功）
  * - PARTIAL   部分完成（存在未能获取的声明元数据字段）
  * - FAILED    失败（写元数据失败或处理异常）
  *
- * 队列规则：
+ * 队列规则（由主流程从状态队列推入任务队列）：
+ * - PENDING：每次刮削自动处理
  * - FAILED：每次刮削自动重新处理
- * - PARTIAL：仅在 --partial 或 --force 时重新处理
+ * - PARTIAL：仅在 --partial、--force 或「dump 自动更新后自动重试」开启且发生更新时处理
  */
 
 export const STATUS = {
   PENDING: 'PENDING',
-  RUNNING: 'RUNNING',
   COMPLETED: 'COMPLETED',
   PARTIAL: 'PARTIAL',
   FAILED: 'FAILED',
@@ -40,6 +39,7 @@ function db () {
     dbConnection.exec(`
       CREATE TABLE IF NOT EXISTS books (
         book_id TEXT PRIMARY KEY,
+        series_id TEXT,
         series_title TEXT,
         book_name TEXT,
         status TEXT NOT NULL DEFAULT '${STATUS.PENDING}',
@@ -52,28 +52,24 @@ function db () {
         key TEXT PRIMARY KEY,
         value TEXT
       );
-      CREATE TABLE IF NOT EXISTS reset_queue (
-        book_id TEXT PRIMARY KEY,
-        series_title TEXT,
-        book_name TEXT
-      );
     `)
   }
   return dbConnection
 }
 
-/** 登记书籍（不存在时插入 PENDING，存在时刷新系列名/书籍名） */
-export function ensureBook (bookId, seriesTitle, bookName) {
+/** 登记书籍（携带 seriesId；不存在时插入 PENDING，存在时刷新系列信息） */
+export function ensureBook (bookId, seriesId, seriesTitle, bookName) {
   db().prepare(`
-    INSERT INTO books (book_id, series_title, book_name, status, updated_at)
-    VALUES (?, ?, ?, '${STATUS.PENDING}', ?)
+    INSERT INTO books (book_id, series_id, series_title, book_name, status, updated_at)
+    VALUES (?, ?, ?, ?, '${STATUS.PENDING}', ?)
     ON CONFLICT(book_id) DO UPDATE SET
+      series_id = excluded.series_id,
       series_title = excluded.series_title,
       book_name = excluded.book_name
-  `).run(bookId, seriesTitle, bookName, new Date().toISOString())
+  `).run(bookId, seriesId, seriesTitle, bookName, new Date().toISOString())
 }
 
-/** 设置书籍状态（RUNNING/COMPLETED/PARTIAL/FAILED） */
+/** 设置书籍状态（PENDING/COMPLETED/PARTIAL/FAILED） */
 export function setStatus (bookId, status, { missingFields = null, error = null } = {}) {
   if (!ALL_STATUSES.includes(status)) {
     throw new Error(`未知的刮削状态: ${status}`)
@@ -100,17 +96,17 @@ export function getBookStatus (bookId) {
 export function listByStatus (statuses) {
   const placeholders = statuses.map(() => '?').join(', ')
   return db().prepare(`
-    SELECT book_id, series_title, book_name, status, missing_fields, error, updated_at
+    SELECT book_id, series_id, series_title, book_name, status, missing_fields, error, updated_at
     FROM books WHERE status IN (${placeholders})
     ORDER BY series_title, book_name
   `).all(...statuses)
 }
 
-/** 从状态库中取出需要重新处理的任务（不含 Komga 增量） */
+/** 从状态队列取出任务推入任务队列（携带 seriesId） */
 export function getRetryTasks (statuses) {
-  const rows = listByStatus(statuses)
-  return rows.map(row => ({
+  return listByStatus(statuses).map(row => ({
     id: row.book_id,
+    seriesId: row.series_id,
     seriesTitle: row.series_title,
     name: row.book_name,
   }))
@@ -138,35 +134,4 @@ export function getLastScrapingAt () {
 
 export function setLastScrapingAt (value) {
   setMeta('lastScrapingAt', value)
-}
-
-/**
- * 重置队列：被 --reset 指定系列重置的书籍登记在此，
- * 下次刮削自动重新处理（处理时移除）
- */
-export function enqueueReset (bookId, seriesTitle, bookName) {
-  db().prepare(`
-    INSERT INTO reset_queue (book_id, series_title, book_name) VALUES (?, ?, ?)
-    ON CONFLICT(book_id) DO UPDATE SET series_title = excluded.series_title, book_name = excluded.book_name
-  `).run(bookId, seriesTitle, bookName)
-}
-
-/** 取出全部待重刮任务（不清除，处理成功后 removeReset 单独移除） */
-export function getResetQueue () {
-  return db().prepare('SELECT book_id, series_title, book_name FROM reset_queue').all()
-    .map(row => ({ id: row.book_id, seriesTitle: row.series_title, name: row.book_name }))
-}
-
-export function removeReset (bookId) {
-  db().prepare('DELETE FROM reset_queue WHERE book_id = ?').run(bookId)
-}
-
-/** 删除书籍状态行（--reset 后清除队列数据） */
-export function deleteBook (bookId) {
-  db().prepare('DELETE FROM books WHERE book_id = ?').run(bookId)
-}
-
-/** 清空全部书籍状态行 */
-export function clearBooks () {
-  db().prepare('DELETE FROM books').run()
 }

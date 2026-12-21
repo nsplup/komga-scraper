@@ -136,7 +136,7 @@ export async function search (keyword, ctx) {
   return { series, volumes: new Map() }
 }
 
-export async function update () {
+export async function update (options = {}) {
   const { request } = config
   const policy = { timeout: request.timeout, retries: request.retries }
 
@@ -146,7 +146,7 @@ export async function update () {
     throw new Error('manifest.json 格式非法')
   }
 
-  const info = getDumpInfo('mangabaka')
+  const info = options.force === true ? null : getDumpInfo('mangabaka')
   if (info && info.source === latest.date) {
     return { updated: false, source: latest.date }
   }
@@ -156,8 +156,8 @@ export async function update () {
   if (!isNonEmptyString(file.file)) throw new Error('manifest 文件名非法')
 
   const zipPath = dataPath(DUMP_DIR, file.file)
-  // 本地已存在且摘要一致的 zip 直接复用（上次运行下载完成后中断的场景）
-  if (await verifyFileSha256(zipPath, file.sha256)) {
+  // 本地已存在且摘要一致的 zip 直接复用（上次运行下载完成后中断的场景）；强制更新时跳过复用
+  if (options.force !== true && await verifyFileSha256(zipPath, file.sha256)) {
     log.info('本地 zip 摘要校验通过，跳过下载')
   } else {
     log.info(`正在下载 MangaBaka dump（${file.file}，约 ${Math.round((file.size ?? 0) / 1024 / 1024)}MB）...`)

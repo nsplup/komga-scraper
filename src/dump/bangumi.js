@@ -218,7 +218,7 @@ export async function convertJsonlines (jsonlinesPath) {
  * 更新 dump（供 --update 与自动更新调用）
  * @returns {Promise<{updated: boolean, source: string}>}
  */
-export async function update () {
+export async function update (options = {}) {
   const { request } = config
   const policy = { timeout: request.timeout, retries: request.retries }
 
@@ -227,7 +227,7 @@ export async function update () {
     throw new Error('aux latest.json 格式非法')
   }
 
-  const info = getDumpInfo('bangumi')
+  const info = options.force === true ? null : getDumpInfo('bangumi')
   if (info && info.source === aux.updated_at) {
     return { updated: false, source: aux.updated_at }
   }

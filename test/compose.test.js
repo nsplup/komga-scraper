@@ -11,11 +11,14 @@ function seriesResult (series, volumes, extra = {}) {
 }
 
 function captureWarn () {
-  const original = console.warn
+  // 用户版将「字段无人提供」降为 log.info，同时捕获 warn 与 info
+  const originals = [console.warn, console.log]
   const messages = []
   console.warn = (...args) => messages.push(args.join(' '))
+  console.log = (...args) => messages.push(args.join(' '))
   return function restore () {
-    console.warn = original
+    console.warn = originals[0]
+    console.log = originals[1]
     return messages
   }
 }

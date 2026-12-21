@@ -65,7 +65,8 @@ test('dedupeAuthors：合并空格变体（坂野 杏梨 / 坂野杏梨）', () 
     { name: '坂野 杏梨', role: 'WRITER' },
     { name: '坂野杏梨', role: 'WRITER' },
   ])
-  assert.deepEqual(result, [{ name: '坂野 杏梨', role: 'WRITER' }])
+  // CJK 相邻空白规范化为无空格写法
+  assert.deepEqual(result, [{ name: '坂野杏梨', role: 'WRITER' }])
 })
 
 test('parseAuthor：逗号分隔多人拆分', () => {

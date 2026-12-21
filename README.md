@@ -33,10 +33,13 @@ npm start -- --list          # 查看刮削队列
 npm start -- --partial       # 重刮部分完成队列
 npm start -- --force         # 重刮全部
 npm start -- --force "銀河英雄伝説" "ドラえもん"   # 只重刮指定系列
-npm start -- --reset         # 一键重置全部书籍元数据（Komga 各字段清空解锁），下次刮削自动全量重刮
-npm start -- --reset "銀河英雄伝説"   # 只重置指定系列（并登记重置队列，下次刮削自动重刮）
-npm start -- --update madb bangumi   # 只更新指定来源的 dump
+npm start -- --reset         # 一键重置全部书籍元数据（Komga 各字段清空解锁），书籍回到 PENDING 队列
+npm start -- --reset "銀河英雄伝説"   # 只重置指定系列（书籍回到 PENDING 队列，下次刮削自动重刮）
+npm start -- --update madb bangumi   # 只更新指定来源的 dump（版本一致时跳过）
+npm start -- --force-update mangabaka  # 强制更新：忽略版本比对与本地 zip 复用，从头下载到转换
 ```
+
+- **全局独占锁**：运行期间持有 `.instance.lock`（内容为持有者 PID），已有实例运行时新实例拒绝启动；锁在进程退出时清理，非正常退出残留的锁会因持有 PID 死亡被下一次启动自动接管
 
 ## 配置说明（config.json）
 
@@ -99,7 +102,8 @@ npm start -- --update madb bangumi   # 只更新指定来源的 dump
 - `--list` / `--list failed partial ...`：列出队列（不带动作为全部）
 - `--partial`：重刮部分完成队列
 - `--force`：不带参数重刮全部；带系列名参数只重刮指定系列（归一化精确匹配，不做模糊包含）
-- `--reset [系列名...]`：重置书籍元数据（Komga 各字段清空并解锁）与系列连载状态；无参数时重置全部书籍并归零增量时间，带系列名时登记重置队列、下次刮削自动重刮
+- `--reset [系列名...]`：重置书籍元数据（Komga 各字段清空并解锁）与系列连载状态；书籍全部回到 PENDING 队列，下次刮削自动重刮；无参数时同时把增量时间归零
+- `--force-update [来源...]`：强制更新 dump，忽略版本比对与本地 zip 复用，从头下载到转换
 
 ## 目录结构
 

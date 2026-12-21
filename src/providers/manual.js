@@ -18,6 +18,20 @@ const MANUAL_DIR = join(rootPath, 'Manual')
  * 命中后返回系列级数据（title / summary / authors / tags）
  */
 
+/** ComicInfo.Status → Komga 系列状态（Unknown / 未声明返回 undefined 不参与拼装） */
+const COMIC_STATUS_MAP = new Map([
+  ['ongoing', 'ONGOING'],
+  ['completed', 'ENDED'],
+  ['hiatus', 'HIATUS'],
+  ['cancelled', 'ABANDONED'],
+  ['abandoned', 'ABANDONED'],
+])
+
+function toKomgaStatus (value) {
+  if (typeof value !== 'string') return undefined
+  return COMIC_STATUS_MAP.get(value.toLowerCase().trim()) ?? undefined
+}
+
 /** 定位与系列名同名的 XML（精确文件名优先，归一化名比对兜底） */
 function locateXml (keyword) {
   const exactPath = join(MANUAL_DIR, `${keyword}.xml`)
@@ -64,7 +78,7 @@ export default async function searchManual (keyword) {
     return null
   }
 
-  const { title, description, author, genre } = comicInfo
+  const { title, description, author, genre, status: comicStatus } = comicInfo
 
   // 标题归一化比对，避免误命中
   if (normalizeStr(title) !== normalizeStr(keyword)) {
@@ -77,6 +91,7 @@ export default async function searchManual (keyword) {
     series: {
       title,
       summary: description,
+      status: toKomgaStatus(comicStatus),
       authors: normalizeAuthors(author),
       tags: typeof genre === 'string' && genre.trim() !== ''
         ? genre.split(/,\s*/).filter(isNonEmptyString)

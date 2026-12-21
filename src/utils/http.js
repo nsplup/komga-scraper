@@ -26,6 +26,58 @@ const log = createLogger('HTTP')
  * - 环境变量 HTTP_DOWNLOAD_BODY_TIMEOUT 可调整下载不活跃超时（毫秒），默认 60000。
  */
 
+// ---------- User-Agent 生成 ----------
+
+function sanitizeToken(value, fallback = 'unknown') {
+  const cleaned = String(value ?? '')
+    .trim()
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+  return cleaned || fallback
+}
+
+function sanitizeComment(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/[();]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+/**
+ * 生成符合 `product/version (comment)` 规范的 User-Agent 字符串
+ * @param {object} [meta]
+ * @param {string} [meta.name] 应用名称（默认读取环境变量 APP_NAME 或 'komga-scraper'）
+ * @param {string} [meta.version] 应用版本（默认读取环境变量 APP_VERSION / npm_package_version 或 '3.1.0'）
+ * @param {string[]} [meta.comments] 括号内附加说明，如 ['linux', 'x64', 'node/22']
+ * @returns {string}
+ */
+export function buildUserAgent(meta = {}) {
+  const name = sanitizeToken(
+    meta.name ?? process.env.APP_NAME ?? 'komga-scraper',
+    'komga-scraper'
+  )
+  const version = sanitizeToken(
+    meta.version ?? process.env.APP_VERSION ?? process.env.npm_package_version ?? '3.1.0',
+    '3.1.0'
+  )
+  const runtime = `node/${process.versions?.node ?? 'unknown'}`
+  const defaultComments = [process.platform, process.arch, runtime]
+  const rawComments = Array.isArray(meta.comments) && meta.comments.length > 0
+    ? meta.comments
+    : defaultComments
+
+  const comments = rawComments
+    .map(sanitizeComment)
+    .filter(Boolean)
+
+  return comments.length > 0
+    ? `${name}/${version} (${comments.join('; ')})`
+    : `${name}/${version}`
+}
+
+export const DEFAULT_USER_AGENT = buildUserAgent()
+
 // ---------- 调试插桩配置 ----------
 const DEBUG_STATUS = new Set(
   (process.env.HTTP_DEBUG_STATUS ?? '')
@@ -136,7 +188,7 @@ async function requestRaw(url, options = {}, policy = {}) {
     try {
       const response = await fetch(url, {
         method: options.method ?? 'GET',
-        headers: { 'User-Agent': 'komga-scraper/3.1', ...options.headers },
+        headers: { 'User-Agent': DEFAULT_USER_AGENT, ...options.headers },
         body: options.body,
         redirect: 'follow',
         dispatcher: bodyUnlimited ? getDownloadAgent(timeout) : undefined,
