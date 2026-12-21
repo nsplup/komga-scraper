@@ -1,4 +1,6 @@
 import { createLogger } from '../utils/logger.js'
+import { normalizeAuthor, normalizeTag } from '../utils/normalizeStr.js'
+
 
 const log = createLogger('Authors')
 
@@ -27,7 +29,7 @@ const PENCILLER_ROLE_WORDS = new Set([
 /** 非法角色词：命中且无合法角色时整条丢弃 */
 const IGNORED_ROLE_WORDS = new Set([
   '翻訳', '翻译', '譯', '訳',
-  '編集', '编辑',
+  '編集', '编辑', '編', '编',
   '企画', '企划',
   '監修', '监修',
   '装丁', '装幀', '装帧', '装帧设计', '封面设计',
@@ -194,13 +196,6 @@ export function parseAuthor(raw, defaultRole = AUTHOR_ROLES.WRITER) {
   return [{ name: text, role }]
 }
 
-function normalizeCjkName(name) {
-  return name.replace(
-    /(?<=[\u3000-\u9FFF\uF900-\uFAFF])\s+|\s+(?=[\u3000-\u9FFF\uF900-\uFAFF])/g,
-    ''
-  )
-}
-
 function stripPubYear(name) {
   return name.replace(/\s*,?\s*pub\.?\s*\d{4}\s*$/i, '').trim()
 }
@@ -215,19 +210,20 @@ export function dedupeAuthors(authors) {
   const result = []
   for (const author of inputList) {
     if (!author || typeof author.name !== 'string' || author.name.trim() === '') continue
-    const name = normalizeCjkName(stripPubYear(author.name.trim()))
-    if (name === '') continue
-    const key = name.replace(/[\s\u3000]+/g, '').toLowerCase()
-    if (seen.has(key)) {
-      log.debug(`  dedupeAuthors: 丢弃重复 ${JSON.stringify(name)}（key=${JSON.stringify(key)}）`)
+    const prepared = stripPubYear(author.name.trim())
+    if (prepared === '') continue
+    // 输出 = key，同源规范形 → 跨书籍聚合必然一致
+    const norm = normalizeAuthor(prepared)
+    if (norm === '') continue
+    if (seen.has(norm)) {
+      log.debug(`  dedupeAuthors: 丢弃重复 ${JSON.stringify(norm)}`)
       continue
     }
-    seen.add(key)
-    result.push({ name, role: AUTHOR_ROLES.WRITER })
+    seen.add(norm)
+    result.push({ name: norm, role: AUTHOR_ROLES.WRITER })
   }
 
   log.debug(`dedupeAuthors 输出 (${result.length}): ${JSON.stringify(result.map(a => a.name))}`)
-
   return result
 }
 
@@ -238,10 +234,11 @@ export function dedupeTags(tags) {
     if (typeof tag !== 'string') continue
     const trimmed = tag.trim()
     if (trimmed === '') continue
-    const key = trimmed.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(trimmed)
+    const norm = normalizeTag(trimmed)
+    if (norm === '') continue
+    if (seen.has(norm)) continue
+    seen.add(norm)
+    result.push(norm)   // 输出同样用规范形
   }
   return result
 }
