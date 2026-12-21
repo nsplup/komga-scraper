@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import config from '../src/config/index.js'
-import { composeSeries, pickVolumeFields } from '../src/providers/index.js'
+import { composeSeries, pickVolumeFields, pickSeriesFields, resolveProviderChain, resolveUpdatable } from '../src/providers/index.js'
 
 const ctx = { request: config.request }
 
@@ -131,4 +131,50 @@ test('回退链：所有来源未命中时返回 null', async () => {
   const composed = await composeSeries('X', ctx, registry)
   assert.equal(composed, null)
   assert.equal(pickVolumeFields(composed, '1'), null)
+  assert.equal(pickSeriesFields(composed), null)
+})
+
+test('回退链：系列级字段（status）沿回退链取首个非空值', async () => {
+  config.providers = {
+    manual: ['status', 'title'],
+    mangabaka: ['status'],
+  }
+  const registry = {
+    manual: { search: async () => seriesResult({ title: 'T', status: undefined }) },
+    mangabaka: { search: async () => seriesResult({ status: 'ONGOING' }) },
+  }
+  const composed = await composeSeries('X', ctx, registry)
+  const series = pickSeriesFields(composed)
+  assert.equal(series.fields.status, 'ONGOING')
+  assert.equal(series.fields.title, 'T')
+  // status 未声明时任何来源都不得提供 → 记入系列级缺失清单，但不影响书籍 PARTIAL
+  assert.deepEqual(series.missingFields, [])
+})
+
+test('回退链：声明了却无人提供的系列级字段进入系列缺失清单，不计入书籍缺失', async () => {
+  config.providers = { manual: ['status', 'summary'] }
+  const registry = {
+    manual: { search: async () => seriesResult({ summary: 'S' }) },
+  }
+  const composed = await composeSeries('X', ctx, registry)
+  assert.deepEqual(pickSeriesFields(composed).missingFields, ['status'])
+  assert.deepEqual(pickVolumeFields(composed, '1').missingFields, [])
+})
+
+test('resolveProviderChain：未知来源与未知字段被过滤并保持声明顺序', () => {
+  config.providers = {
+    ghost: ['title'],
+    mangabaka: ['tags', 'bogus', 'status', 'number'],
+    manual: ['title'],
+  }
+  const chain = resolveProviderChain()
+  assert.deepEqual(chain.map(p => p.name), ['mangabaka', 'manual'])
+  assert.deepEqual(chain[0].fields, ['tags', 'status'])
+  assert.deepEqual(chain[1].fields, ['title'])
+})
+
+test('resolveUpdatable：仅包含支持更新的来源（manual 不支持）', () => {
+  config.providers = { manual: ['title'], bangumi: ['summary'], madb: ['title'], mangabaka: ['tags'] }
+  const names = resolveUpdatable().map(p => p.name)
+  assert.deepEqual(names, ['bangumi', 'madb', 'mangabaka'])
 })

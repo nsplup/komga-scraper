@@ -6,11 +6,9 @@ import { setLogLevel } from '../utils/logger.js'
 
 const CONFIG_NAME = 'config.json'
 
-/** 可声明来源的字段集合（对应 Komga 书籍元数据字段） */
-/** 可声明来源的字段集合（对应 Komga 书籍/系列元数据字段） */
+/** 可声明来源的字段集合（对应 Komga 书籍/系列元数据字段；卷号 number/numberSort 不由来源提供，始终以书籍名解析为准） */
 export const FIELD_NAMES = [
-  'title', 'summary', 'authors', 'releaseDate', 'isbn', 'tags', 'links',
-  'number', 'numberSort', 'status',
+  'title', 'summary', 'authors', 'releaseDate', 'isbn', 'tags', 'links', 'status',
 ]
 
 const fieldArraySchema = z.array(z.enum(FIELD_NAMES))
@@ -41,8 +39,8 @@ const configSchema = z.object({
   }).default({}),
   /**
    * Komga 书籍文件名/章节名的卷号提取模板（按序尝试）
-   * 语法：固定文本 + %{token}，数字 token：volume/vol/number/num/chapter
-   * 示例："Vol.%{volume}" 匹配 "Vol.01.cbz" → { volume: "01" }
+   * 语法：固定文本 + %{token}，数字 token 仅 number，其余为文本 token
+   * 示例："Vol.%{number}" 匹配 "Vol.01.cbz" → { number: "01" }
    */
   bookNameTemplates: z.array(z.string().min(1)).default([]),
   /**
@@ -54,11 +52,12 @@ const configSchema = z.object({
 
 /**
  * 默认字段拼装：
- * MADB → 标题/卷号/著者/出版日/ISBN；BANGUMI → 简介；MangaBaka → TAGS
+ * Manual → 标题/简介/作者/标签/连载状态；MADB → 标题/著者/出版日/ISBN；
+ * BANGUMI → 简介；MangaBaka → 标签/连载状态
  */
 export const DEFAULT_PROVIDERS = {
-  manual: ['title', 'summary', 'authors', 'releaseDate', 'isbn', 'tags', 'status'],
-  madb: ['title', 'number', 'authors', 'releaseDate', 'isbn'],
+  manual: ['title', 'summary', 'authors', 'tags', 'status'],
+  madb: ['title', 'authors', 'releaseDate', 'isbn'],
   bangumi: ['summary'],
   mangabaka: ['tags', 'status'],
 }

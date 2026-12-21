@@ -11,9 +11,13 @@ test('buildVolumeMeta：volume 为空时 number/numberSort 置 0', () => {
   assert.equal(meta.numberSortLock, true)
 })
 
-test('buildVolumeMeta：卷号不合法（0/负数/NaN）时同样置 0', () => {
-  assert.equal(buildVolumeMeta({}, { volume: '0', volumeNum: null }).number, '0')
-  assert.equal(buildVolumeMeta({}, { volume: '0', volumeNum: null }).numberSort, 0)
+test('buildVolumeMeta：卷号不合法（0/负数/NaN/小数）时同样置 0', () => {
+  // 解析器对不合法卷号统一给出 volumeNum: null，此处覆盖各类非法原文
+  for (const volume of ['0', '-3', 'abc', '1.5']) {
+    const meta = buildVolumeMeta({}, { volume, volumeNum: null })
+    assert.equal(meta.number, '0', `volume=${volume}`)
+    assert.equal(meta.numberSort, 0, `volume=${volume}`)
+  }
 })
 
 test('buildVolumeMeta：正常卷号', () => {
@@ -22,14 +26,10 @@ test('buildVolumeMeta：正常卷号', () => {
   assert.equal(meta.numberSort, 1)
 })
 
-test('buildVolumeMeta：来源显式 number 优先生效', () => {
-  const meta = buildVolumeMeta(
-    {},
-    { volume: '3', volumeNum: 3 },
-    { number: '11', numberSort: 11 }
-  )
-  assert.equal(meta.number, '11')
-  assert.equal(meta.numberSort, 11)
+test('buildVolumeMeta：来源字段中的 number 不参与卷号（始终以书籍名解析为准）', () => {
+  const meta = buildVolumeMeta({ number: '11', numberSort: 11 }, { volume: '3', volumeNum: 3 })
+  assert.equal(meta.number, '3')
+  assert.equal(meta.numberSort, 3)
 })
 
 test('buildVolumeMeta：拼装字段写入对应元数据并锁定', () => {

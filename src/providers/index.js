@@ -51,7 +51,7 @@ export function resolveUpdatable (registry = REGISTRY) {
     .map(provider => ({ name: provider.name, update: provider.update }))
 }
 
-/** 内容字段：走完回退链仍为空时记为 PARTIAL 并告警；number/numberSort 由解析器兜底，不参与 */
+/** 内容字段：走完回退链仍为空时记为 PARTIAL 并告警；status 为系列级字段，不参与书籍缺失判定 */
 const WARNING_FIELDS = ['title', 'summary', 'authors', 'releaseDate', 'isbn', 'tags', 'links']
 
 function nonEmpty (value) {
@@ -80,7 +80,7 @@ function resultProvides (result, field) {
  * 3. 对每个卷的每个必需字段：沿回退链向声明了该字段的来源索要，
  *    首个实际返回非空值的来源生效——在该来源处停下，不再向下游来源索要该字段
  * 4. 某字段沿回退链走完仍为空时输出警告并记入该卷的 missingFields
- *    （书籍将被标记为 PARTIAL；number/numberSort 除外，由解析器从卷号兜底）
+ *    （书籍将被标记为 PARTIAL；status 为系列级字段，不参与书籍缺失判定）
  *
  * @param {string} keyword Komga 系列名
  * @param {object} [ctx] 传给 provider 的上下文（默认使用全局配置）

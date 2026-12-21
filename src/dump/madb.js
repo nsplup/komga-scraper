@@ -78,7 +78,7 @@ export function collectCreators (raw) {
 /** 将 JSON-LD 字段值净化为可绑定的文本（string/number/array → string|null） */
 export function toText (value) {
   if (value === null || value === undefined) return null
-  if (typeof value === 'string') return value.trim() === '' ? null : value
+  if (typeof value === 'string') return value.trim() === '' ? null : value.trim()
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   if (Array.isArray(value)) {
     // 数组：优先取首个纯字符串元素，否则取首个语言标签值
@@ -130,6 +130,8 @@ export function createTargetDb (tempPath) {
       norm TEXT
     );
     CREATE INDEX idx_variants_norm ON variants (norm, kind);
+    -- 同一实体的同一变体只保留一条（名称与别名归一化后可能相同）
+    CREATE UNIQUE INDEX idx_variants_unique ON variants (entity_id, kind, norm);
   `)
 
   const insertBook = target.prepare(`
@@ -325,10 +327,10 @@ export async function update (options = {}) {
   const { target, handleItem, commit: commitTarget } = createTargetDb(tempPath)
 
   try {
-    for (const target_ of downloadTargets) {
-      const zipPath = dataPath(DUMP_DIR, target_.name)
-      log.info(`正在下载 ${target_.name} ...`)
-      await downloadToFile(target_.url, zipPath, {
+    for (const download of downloadTargets) {
+      const zipPath = dataPath(DUMP_DIR, download.name)
+      log.info(`正在下载 ${download.name} ...`)
+      await downloadToFile(download.url, zipPath, {
         timeout: 120000,
         retries: Math.max(policy.retries ?? 2, 4),
       })
@@ -342,7 +344,7 @@ export async function update (options = {}) {
         log.info(`正在转换 ${entry.path} ...`)
         let count = 0
         for await (const item of readJsonArrayElements(jsonPath)) {
-          handleItem(target_.dataset.id, item)
+          handleItem(download.dataset.id, item)
           count += 1
           if (count % 50000 === 0) log.debug(`  已转换 ${count} 条 ...`)
         }

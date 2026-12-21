@@ -22,7 +22,6 @@ const SQLITE_NAME = 'series.sqlite'
 const TITLE_INDEX_TABLE = 'series_title_index'
 
 let dbConnection = null
-let dbColumns = null
 
 /**
  * MangaBaka dump Provider
@@ -31,7 +30,6 @@ let dbColumns = null
  *       → zip 内即为 series.sqlite，直接落位使用（无需转换）
  *       → 落位后额外建立 series_title_index（归一化标题索引表）
  * 查表：贪婪化 LIKE 缩小候选（在索引表的归一化列上）→ 归一化精确匹配
- *       列名从 PRAGMA table_info 动态获取，兼容 schema 变化
  */
 
 function db () {
@@ -42,7 +40,6 @@ function db () {
       return null
     }
     dbConnection = new DatabaseSync(path, { readOnly: true })
-    dbColumns = dbConnection.prepare('PRAGMA table_info(series)').all().map(c => c.name)
   }
   return dbConnection
 }
@@ -65,6 +62,8 @@ const STATUS_MAP = new Map([
   ['releasing', 'ONGOING'],
   ['ongoing', 'ONGOING'],
   ['completed', 'ENDED'],
+  ['finished', 'ENDED'],
+  ['ended', 'ENDED'],
   ['hiatus', 'HIATUS'],
   ['cancelled', 'ABANDONED'],
   ['discontinued', 'ABANDONED'],
@@ -77,7 +76,7 @@ function toKomgaStatus (value) {
 
 /** 选择展示标题：优先 native，其次首个主标题 */
 function pickDisplayTitle (titles) {
-  const native = titles.find(t => JSON.parse(t.traits ?? '[]').includes('native'))
+  const native = titles.find(t => parseJsonArray(t.traits).includes('native'))
   if (native?.title) return native.title
   const primary = titles.find(t => t.is_primary)
   return primary?.title ?? titles[0]?.title ?? null
@@ -138,7 +137,7 @@ function buildTitleIndex (dbPath) {
  * @param {string} keyword Komga 系列名
  * @returns {{series: object|null, volumes: Map}|null}
  */
-export async function search (keyword, ctx) {
+export async function search (keyword) {
   const database = db()
   if (database === null) return null
 
@@ -247,7 +246,6 @@ export async function update (options = {}) {
   // 先关闭旧连接再置空（避免文件句柄泄漏，Windows 上会阻塞替换）
   try { dbConnection?.close() } catch {}
   dbConnection = null
-  dbColumns = null
   rmSync(finalPath, { force: true })
   renameSync(tempPath, finalPath)
   rmSync(zipPath, { force: true })

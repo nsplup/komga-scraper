@@ -5,10 +5,10 @@
   "description": "从 dump 数据源（Manual / Bangumi / MADB / MangaBaka）为 Komga 图书刮削并拼装元数据",
   "scripts": {
     "start": "node main.js",
-    "test": "node --test test/"
+    "test": "node --test \"test/**/*.test.js\""
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@bgm38/wiki": "^0.3.3",

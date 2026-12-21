@@ -15,7 +15,7 @@ const MANUAL_DIR = join(rootPath, 'Manual')
  * Manual Provider：读取用户手动维护的 ComicRack XML
  *
  * 与其他 Provider 一致参与回退链（按配置声明顺序决定优先级），
- * 命中后返回系列级数据（title / summary / authors / tags）
+ * 命中后返回系列级数据（title / summary / authors / tags / status）
  */
 
 /** ComicInfo.Status → Komga 系列状态（Unknown / 未声明返回 undefined 不参与拼装） */

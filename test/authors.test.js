@@ -29,9 +29,9 @@ test('parseAuthor：冒号形式', () => {
   assert.deepEqual(parseOne('作画: someone'), { name: 'someone', role: AUTHOR_ROLES.PENCILLER })
 })
 
-test('parseAuthor：非角色括号内容不剥离', () => {
-  // 括号内容不是角色词时保留
-  assert.deepEqual(parseOne('[同人誌]某人'), { name: '[同人誌]某人', role: AUTHOR_ROLES.WRITER })
+test('parseAuthor：非角色括号内容被剥离、姓名保留', () => {
+  // 括号内容不是角色词（如「同人誌」类别标签）：括号整体剥离，姓名按默认角色保留
+  assert.deepEqual(parseOne('[同人誌]某人'), { name: '某人', role: AUTHOR_ROLES.WRITER })
 })
 
 test('parseAuthor：无标记使用默认角色', () => {
@@ -45,7 +45,7 @@ test('parseAuthor：非法输入返回空数组', () => {
   assert.deepEqual(parseAuthor('  '), [])
 })
 
-test('dedupeAuthors：拉平 WRITER + 空白归一去重', () => {
+test('dedupeAuthors：拉平 WRITER + 空白归一去重（输出首字母大写规范形）', () => {
   const result = dedupeAuthors([
     { name: 'A', role: 'WRITER' },
     { name: ' A ', role: 'WRITER' },
@@ -54,6 +54,7 @@ test('dedupeAuthors：拉平 WRITER + 空白归一去重', () => {
     null,
     { name: '', role: 'WRITER' },
   ])
+  // 角色（PENCILLER）拉平为 WRITER；输出即去重键的规范形（英文首字母大写）
   assert.deepEqual(result, [
     { name: 'A', role: 'WRITER' },
     { name: 'B', role: 'WRITER' },
@@ -77,14 +78,28 @@ test('parseAuthor：逗号分隔多人拆分', () => {
   ])
 })
 
-test('parseAuthor：日语制作角色前缀剥离', () => {
-  assert.deepEqual(parseOne('[カバーデザイン]吉村勲'), { name: '吉村勲', role: AUTHOR_ROLES.PENCILLER })
+test('parseAuthor：日语制作角色前缀', () => {
+  // カバーデザイン 属非法角色词且无合法角色 → 整条丢弃（封面设计不是作者）
+  assert.deepEqual(parseOne('[カバーデザイン]吉村勲'), [])
   assert.deepEqual(parseOne('[キャラクター原案]jimmy'), { name: 'jimmy', role: AUTHOR_ROLES.WRITER })
 })
 
-test('dedupeTags：trim + 空串过滤 + 大小写不敏感去重', () => {
+test('dedupeTags：trim + 空串过滤 + 大小写不敏感去重（输出首字母大写规范形）', () => {
   assert.deepEqual(
     dedupeTags([' Comedy ', 'comedy', '', 'Slice of Life', null, 'SLICE OF LIFE', '悬念']),
-    ['Comedy', 'Slice of Life', '悬念']
+    ['Comedy', 'Slice Of Life', '悬念']
   )
+})
+
+test('dedupeAuthors：异体字变体去重（冨樫義博 / 富樫義博 跨书籍不重复）', () => {
+  const result = dedupeAuthors([
+    { name: '冨樫義博', role: 'WRITER' },
+    { name: '富樫義博', role: 'WRITER' },
+    { name: '髙橋', role: 'WRITER' },
+    { name: '高橋', role: 'WRITER' },
+  ])
+  assert.deepEqual(result, [
+    { name: '富樫義博', role: 'WRITER' },
+    { name: '高橋', role: 'WRITER' },
+  ])
 })

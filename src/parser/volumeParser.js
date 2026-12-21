@@ -10,8 +10,6 @@ import { convertFullToHalf } from '../utils/normalizeStr.js'
  * volume 为空或不合法时 volumeNum 返回 null（上层将 number/numberSort 置 0）
  */
 
-const NUMERIC_TOKEN_RE = /^number$/i
-
 /** 内置启发式规则（按序尝试，半角化后执行） */
 const HEURISTICS = [
   // "After Vol.N" 特殊卷：编号 + 10000（保留原有约定）
@@ -31,7 +29,7 @@ const HEURISTICS = [
 ]
 
 function findNumericToken (tokens) {
-  return tokens.find(t => t.type === 'token' && NUMERIC_TOKEN_RE.test(t.name))
+  return tokens.find(t => t.type === 'token' && NUMERIC_TOKENS.has(t.name.toLowerCase()))
 }
 
 /**

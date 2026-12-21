@@ -1,4 +1,4 @@
-import { createWriteStream, createReadStream, existsSync, renameSync, rmSync } from 'node:fs'
+import { createWriteStream, createReadStream, existsSync, renameSync, rmSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 
@@ -17,13 +17,23 @@ const log = createLogger('HTTP')
  *   下载到 .part 临时文件，失败后按 Range 断点续传，校验通过后原子改名
  *
  * 调试日志：
- * - 统一由 logger 的日志级别控制（环境变量 LOG_LEVEL=debug 开启）。
+ * - 统一由 logger 的日志级别控制（config.json 的 logLevel 设为 debug 开启）。
  *   debug 级别下会打印响应报文（用 response.clone() 读取副本，不消费原响应体）。
  * - 大文件下载（bodyUnlimited）跳过响应报文打印，避免缓冲整个文件到内存。
  * - 环境变量 HTTP_DOWNLOAD_BODY_TIMEOUT 可调整下载不活跃超时（毫秒），默认 60000。
  */
 
 // ---------- User-Agent 生成 ----------
+
+/** 版本号：npm 环境变量 → package.json → unknown */
+const PACKAGE_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    return typeof pkg.version === 'string' && pkg.version.trim() !== '' ? pkg.version : 'unknown'
+  } catch {
+    return 'unknown'
+  }
+})()
 
 function sanitizeToken(value, fallback = 'unknown') {
   const cleaned = String(value ?? '')
@@ -47,8 +57,8 @@ export function buildUserAgent(meta = {}) {
     'komga-scraper'
   )
   const version = sanitizeToken(
-    meta.version ?? process.env.APP_VERSION ?? process.env.npm_package_version ?? '3.1.0',
-    '3.1.0'
+    meta.version ?? process.env.APP_VERSION ?? process.env.npm_package_version ?? PACKAGE_VERSION,
+    PACKAGE_VERSION
   )
   const runtime = `node/${process.versions?.node ?? 'unknown'}`
   const defaultComments = [process.platform, process.arch, runtime]

@@ -35,12 +35,12 @@ const startedAt = Date.now()
 function readFlagValues (flag) {
   const index = args.indexOf(flag)
   if (index === -1) return null
-    const values = []
-    for (let i = index + 1; i < args.length; i++) {
-      if (args[i].startsWith('--')) break
-        values.push(args[i])
-    }
-    return values
+  const values = []
+  for (let i = index + 1; i < args.length; i++) {
+    if (args[i].startsWith('--')) break
+    values.push(args[i])
+  }
+  return values
 }
 
 const flagUpdate = args.includes('--update') ? (readFlagValues('--update') ?? []) : null
@@ -131,14 +131,10 @@ if (flagReset !== null) {
     resetOk += 1
   }
 
+  // 全量重置：增量时间归零，下次刮削自动全量重刮（指定系列重置不动增量时间）
   if (flagReset.length === 0) {
-    // 全量重置：全部书籍回到 PENDING 并把增量时间归零，下次刮削自动全量重刮
-    for (const book of targets) {
-      ensureBook(book.id, book.seriesId ?? null, book.seriesTitle, book.name)
-      setStatus(book.id, STATUS.PENDING, { missingFields: null, error: null })
-    }
     setLastScrapingAt(new Date(0).toISOString())
-    log.info('全部书籍已回到 PENDING 队列，增量时间归零')
+    log.info('增量时间已归零')
   }
 
   log.info(`重置完成：成功 ${resetOk}，失败 ${resetFailed}`)

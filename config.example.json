@@ -17,8 +17,8 @@
     "%{number} %{subtitle}"
   ],
   "providers": {
-    "manual": ["title", "summary", "authors", "releaseDate", "isbn", "tags", "status"],
-    "madb": ["title", "number", "authors", "releaseDate", "isbn"],
+    "manual": ["title", "summary", "authors", "tags", "status"],
+    "madb": ["title", "authors", "releaseDate", "isbn"],
     "bangumi": ["summary"],
     "mangabaka": ["tags", "status"]
   }

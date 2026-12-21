@@ -1,12 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve, isAbsolute } from 'node:path'
 
 import config from '../config/index.js'
 import { normalizeStr } from '../utils/normalizeStr.js'
-import { createLogger } from '../utils/logger.js'
-
-const log = createLogger('Store')
+import rootPath from '../utils/paths.js'
 
 /**
  * dump 数据库共享封装（node:sqlite）
@@ -16,13 +14,15 @@ const log = createLogger('Store')
  * 2. 候选行的全部名称变体与关键词做归一化精确相等比对，精确命中才算匹配
  */
 
+/** 相对路径的 dataDir 以项目根为基准（绝对路径原样使用） */
 export function dataPath (...segments) {
-  const fullPath = join(config.dump?.dataDir ?? 'Data', ...segments)
+  const base = config.dump?.dataDir ?? 'Data'
+  const fullPath = join(isAbsolute(base) ? base : resolve(rootPath, base), ...segments)
   mkdirSync(fullPath.replace(/[\\/][^\\/]+$/, ''), { recursive: true })
   return fullPath
 }
 
-/** 打开（或创建）一个 SQLite 数据库连接 */
+/** 打开（或创建）一个 SQLite 数据库连接（自动创建父目录） */
 export function openDatabase (filePath) {
   if (filePath !== ':memory:') {
     mkdirSync(filePath.replace(/[\\/][^\\/]+$/, ''), { recursive: true })
@@ -41,12 +41,6 @@ export function greedyLikePattern (keyword) {
   const words = normalized.split(' ').filter(w => w !== '')
   if (words.length === 0) return null
   return `%${words.join('%')}%`
-}
-
-/** 归一化精确匹配 */
-export function exactNormMatch (normVariants, keyword) {
-  const normKeyword = normalizeStr(keyword)
-  return normVariants.some(variant => variant === normKeyword)
 }
 
 /** 从 JSON-LD 语言标签数组中提取可读名称字符串（忽略 ja-hrkt 读音标注） */

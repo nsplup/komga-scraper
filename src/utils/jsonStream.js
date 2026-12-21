@@ -1,6 +1,5 @@
 import JSONStream from 'JSONStream'
-import { createReadStream } from 'node:fs'
-import { readFileSync } from 'node:fs'
+import { createReadStream, openSync, readSync, closeSync } from 'node:fs'
 
 /**
  * 流式解析 JSON dump 中的数组元素（基于成熟的社区库 JSONStream）
@@ -19,7 +18,6 @@ export async function* readJsonArrayElements (filePath) {
   // 探测文件头部，选择匹配模式
   let pattern = '*'
   try {
-    const { openSync, readSync, closeSync } = await import('node:fs')
     const fd = openSync(filePath, 'r')
     const head = Buffer.alloc(4096)
     const bytes = readSync(fd, head, 0, 4096, 0)

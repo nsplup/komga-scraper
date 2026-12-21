@@ -42,5 +42,3 @@ export function createLogger (prefix) {
     error: (...args) => output('error', prefix, args),
   }
 }
-
-export default createLogger

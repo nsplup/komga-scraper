@@ -46,28 +46,23 @@ export function normalizify (data) {
 /**
  * 由拼装完成的字段 + 卷号构建最终元数据
  *
- * 规则：volume 为空或不合法时，number/numberSort 使用 0
+ * 规则：number / numberSort 始终以书籍名解析出的卷号为准（来源不提供卷号）；
+ *       volume 为空或不合法时 number/numberSort 使用 0
  *
  * @param {object} fields 拼装后的字段 { title, summary, authors, releaseDate, isbn, tags, links }
- * @param {{ volumeNum: number|null, volume: string|null }} parsed 解析出的卷号
- * @param {{ number?: string, numberSort?: number }} explicit 来源显式声明的卷号（可选）
+ * @param {{ volumeNum: number|null }} parsed 解析出的卷号
  * @returns {object} normalizify 后的 Komga 元数据
  */
-export function buildVolumeMeta (fields, parsed, explicit = {}) {
-  // number：优先来源显式值，其次解析值；两者皆无效时置 "0"
+export function buildVolumeMeta (fields, parsed) {
+  // number：解析值为空时置 "0"
   let number = null
-  const explicitNumber = typeof explicit.number === 'string' ? explicit.number.trim() : ''
-  if (explicitNumber !== '' && Number.isFinite(Number(explicitNumber)) && Number(explicitNumber) > 0) {
-    number = explicitNumber
-  } else if (parsed.volumeNum !== null) {
+  if (parsed.volumeNum !== null) {
     number = `${parsed.volumeNum}`
   }
 
-  // numberSort：优先来源显式值，其次解析值，最后由 number 推导；皆无效时 0
+  // numberSort：解析值为空时由 number 推导；皆无效时 0
   let numberSort = null
-  if (Number.isFinite(explicit.numberSort) && explicit.numberSort > 0) {
-    numberSort = explicit.numberSort
-  } else if (parsed.volumeNum !== null) {
+  if (parsed.volumeNum !== null) {
     numberSort = parsed.volumeNum
   } else if (number !== null) {
     const n = Number(number)
