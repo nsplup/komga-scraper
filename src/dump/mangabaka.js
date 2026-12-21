@@ -19,6 +19,7 @@ const MANIFEST_URL = 'https://api.mangabaka.org/v2/database/manifest.json'
 const DATABASE_BASE = 'https://api.mangabaka.org/v2/database/'
 const DUMP_DIR = 'MangaBaka'
 const SQLITE_NAME = 'series.sqlite'
+const TITLE_INDEX_TABLE = 'series_title_index'
 
 let dbConnection = null
 let dbColumns = null
@@ -28,7 +29,8 @@ let dbColumns = null
  *
  * dump：manifest.json → 最新日 series.v2.<date>.zip（sha256 校验）
  *       → zip 内即为 series.sqlite，直接落位使用（无需转换）
- * 查表：贪婪化 LIKE 缩小候选 → 归一化精确匹配（title / native_title / romanized_title）
+ *       → 落位后额外建立 series_title_index（归一化标题索引表）
+ * 查表：贪婪化 LIKE 缩小候选（在索引表的归一化列上）→ 归一化精确匹配
  *       列名从 PRAGMA table_info 动态获取，兼容 schema 变化
  */
 
@@ -45,7 +47,6 @@ function db () {
   return dbConnection
 }
 
-/** 收集扁平化的列表列（如 authors_0 / authors_1 ...） */
 /**
  * 从数组字符串列收集字段值（authors / artists 为 JSON 数组字符串）
  */
@@ -83,7 +84,57 @@ function pickDisplayTitle (titles) {
 }
 
 /**
- * 查表：贪婪化 LIKE 缩小候选（标题表含全部语言别名）→ 归一化精确匹配
+ * 构建标题索引表（归一化标题 → series_id）
+ *
+ * 更新阶段一次性把 series_titles 里所有语言 / 别名标题都归一化落库，
+ * 让查表侧可以像 Bangumi 一样在归一化列上做 LIKE + 精确匹配，
+ * 不受原文全角/半角、标点、大小写差异的影响。
+ */
+function buildTitleIndex (dbPath) {
+  const database = new DatabaseSync(dbPath)
+  try {
+    // 转换期间关闭同步并使用内存回滚日志，加速批量写入
+    database.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;')
+
+    database.exec(`
+      DROP TABLE IF EXISTS ${TITLE_INDEX_TABLE};
+      CREATE TABLE ${TITLE_INDEX_TABLE} (
+        series_id INTEGER NOT NULL,
+        norm TEXT NOT NULL
+      );
+    `)
+
+    const rows = database.prepare('SELECT series_id, title FROM series_titles').all()
+    const insert = database.prepare(
+      `INSERT INTO ${TITLE_INDEX_TABLE} (series_id, norm) VALUES (?, ?)`
+    )
+
+    const seen = new Set()
+    let count = 0
+    database.exec('BEGIN TRANSACTION;')
+    for (const row of rows) {
+      if (typeof row.title !== 'string' || row.title.trim() === '') continue
+      const norm = normalizeStr(row.title)
+      if (norm === '') continue
+      // 同一系列下可能有多个原文不同、归一化后相同的标题
+      const key = `${row.series_id}\u0000${norm}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      insert.run(row.series_id, norm)
+      count += 1
+      if (count % 5000 === 0) database.exec('COMMIT; BEGIN TRANSACTION;')
+    }
+    database.exec('COMMIT;')
+    database.exec(`CREATE INDEX idx_${TITLE_INDEX_TABLE}_norm ON ${TITLE_INDEX_TABLE} (norm);`)
+
+    log.info(`MangaBaka 标题索引构建完成，共 ${count} 条`)
+  } finally {
+    database.close()
+  }
+}
+
+/**
+ * 查表：贪婪化 LIKE 缩小候选（索引表存的是归一化标题）→ 归一化精确匹配
  * @param {string} keyword Komga 系列名
  * @returns {{series: object|null, volumes: Map}|null}
  */
@@ -93,13 +144,30 @@ export async function search (keyword, ctx) {
 
   const pattern = greedyLikePattern(keyword)
   if (pattern === null) return null
-
-  // 1. 贪婪化缩小候选标题行
-  const candidates = database.prepare('SELECT series_id, title FROM series_titles WHERE title LIKE ?').all(pattern)
   const normalizedKeyword = normalizeStr(keyword)
 
+  // 0. 兼容尚未重建索引的旧库
+  const hasIndex = database
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(TITLE_INDEX_TABLE) !== undefined
+
+  // 1. 贪婪化缩小候选（在归一化标题上做 LIKE）
   // 2. 归一化精确匹配（任一语言/别名标题归一化后相等即命中）
-  const matchedId = candidates.find(row => normalizeStr(row.title) === normalizedKeyword)?.series_id
+  let matchedId
+  if (hasIndex) {
+    const candidates = database
+      .prepare(`SELECT series_id, norm FROM ${TITLE_INDEX_TABLE} WHERE norm LIKE ?`)
+      .all(pattern)
+    matchedId = candidates.find(row => row.norm === normalizedKeyword)?.series_id
+  } else {
+    log.warn(`${TITLE_INDEX_TABLE} 表不存在，退回实时归一化；建议重新执行 --update mangabaka`)
+    const candidates = database
+      .prepare('SELECT series_id, title FROM series_titles')
+      .all()
+      .map(row => ({ series_id: row.series_id, norm: normalizeStr(row.title) }))
+    matchedId = candidates.find(row => row.norm === normalizedKeyword)?.series_id
+  }
+
   if (matchedId === undefined) {
     log.debug(`未找到匹配条目: '${keyword}'`)
     return null
@@ -183,6 +251,9 @@ export async function update (options = {}) {
   rmSync(finalPath, { force: true })
   renameSync(tempPath, finalPath)
   rmSync(zipPath, { force: true })
+
+  // 构建归一化标题索引表（落位后再建，索引构建失败则不记录版本，下次更新重试）
+  buildTitleIndex(finalPath)
 
   setDumpInfo('mangabaka', latest.date)
   return { updated: true, source: latest.date }
