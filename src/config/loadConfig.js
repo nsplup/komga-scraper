@@ -27,7 +27,7 @@ const configSchema = z.object({
     timeout: z.number().int().positive().default(20000),
     /** 网络错误 / 429 / 5xx 重试次数 */
     retries: z.number().int().min(0).max(5).default(2),
-  }).default({}),
+  }).prefault({}),
   /** dump 数据更新 */
   dump: z.object({
     /** 自动更新间隔（天）；0 表示关闭自动更新，--update 仍可手动触发 */
@@ -36,7 +36,7 @@ const configSchema = z.object({
     autoRetryPartialAfterUpdate: z.boolean().default(true),
     /** dump 与状态数据的存放目录（相对项目根） */
     dataDir: z.string().default('Data'),
-  }).default({}),
+  }).prefault({}),
   /**
    * Komga 书籍文件名/章节名的卷号提取模板（按序尝试）
    * 语法：固定文本 + %{token}，数字 token 仅 number，其余为文本 token
@@ -45,9 +45,9 @@ const configSchema = z.object({
   bookNameTemplates: z.array(z.string().min(1)).default([]),
   /**
    * 各元数据来源负责提供的字段（按声明顺序形成回退链，manual 与其他来源地位一致）
-   * 未声明的来源不会被调用
+   * 未声明的来源不会被调用；仅在配置文件或本字段缺失时回退到 DEFAULT_PROVIDERS
    */
-  providers: z.record(z.string(), fieldArraySchema).default({}),
+  providers: z.record(z.string(), fieldArraySchema).optional(),
 })
 
 /**
@@ -63,21 +63,31 @@ export const DEFAULT_PROVIDERS = {
 }
 
 function loadConfigFile () {
+  let content
   try {
-    const content = readFileSync(`${rootPath}/${CONFIG_NAME}`, { encoding: 'utf8' })
+    content = readFileSync(`${rootPath}/${CONFIG_NAME}`, { encoding: 'utf8' })
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      console.log(`未找到 '${CONFIG_NAME}'，使用默认配置`)
+      return {}
+    }
+    throw error
+  }
+
+  try {
     return JSON.parse(content)
-  } catch {
-    console.log(`加载 '${CONFIG_NAME}' 文件失败（不存在或格式非法），使用默认配置`)
-    return {}
+  } catch (error) {
+    // 配置文件存在但格式非法时不静默回退默认值，避免用户声明的配置被忽略
+    throw new Error(`'${CONFIG_NAME}' 不是合法的 JSON：${error.message}`)
   }
 }
 
 /**
- * 加载并校验配置文件
+ * 校验并补全一份原始配置
+ * @param {object} raw 配置文件解析结果（文件缺失时为空对象）
  * @returns {object} 校验后的完整配置
  */
-export function loadConfig () {
-  const raw = loadConfigFile()
+export function resolveConfig (raw) {
   const result = configSchema.safeParse(raw)
 
   if (!result.success) {
@@ -89,8 +99,21 @@ export function loadConfig () {
 
   const config = result.data
 
-  // providers 未在配置中出现时使用默认拼装；出现时合并默认值（用户显式声明优先）
-  config.providers = { ...DEFAULT_PROVIDERS, ...config.providers }
+  // providers：仅当配置文件或该字段缺失时使用默认拼装；一旦声明则完全按用户配置，
+  // 未声明的来源不会被启用（不与默认值合并）
+  config.providers = config.providers === undefined
+    ? { ...DEFAULT_PROVIDERS }
+    : config.providers
+
+  return config
+}
+
+/**
+ * 加载并校验配置文件
+ * @returns {object} 校验后的完整配置
+ */
+export function loadConfig () {
+  const config = resolveConfig(loadConfigFile())
 
   setLogLevel(config.logLevel)
   setupProxy(config.proxy)

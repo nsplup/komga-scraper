@@ -1,6 +1,6 @@
 {
   "name": "komga-scraper",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "type": "module",
   "description": "从 dump 数据源（Manual / Bangumi / MADB / MangaBaka）为 Komga 图书刮削并拼装元数据",
   "scripts": {
